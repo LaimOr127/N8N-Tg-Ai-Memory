@@ -1,405 +1,751 @@
-# Self-hosted AI Package
+# 🤖 Локальный AI стек - Полная инструкция
 
-**Self-hosted AI Package** is an open, docker compose template that
-quickly bootstraps a fully featured Local AI and Low Code development
-environment including Ollama for your local LLMs, Open WebUI for an interface to chat with your N8N agents, and Supabase for your database, vector store, and authentication. 
+Полнофункциональный локальный стек для работы с AI моделями, автоматизацией и аналитикой. Включает n8n, Ollama, Open WebUI, Langfuse и другие инструменты.
 
-This is Cole's version with a couple of improvements and the addition of Supabase, Open WebUI, Flowise, Neo4j, Langfuse, SearXNG, and Caddy!
-Also, the local RAG AI Agent workflows from the video will be automatically in your 
-n8n instance if you use this setup instead of the base one provided by n8n!
+## 📋 Содержание
 
-**IMPORANT**: Supabase has updated a couple environment variables so you may have to add some new default values in your .env that I have in my .env.example if you have had this project up and running already and are just pulling new changes. Specifically, you need to add "POOLER_DB_POOL_SIZE=5" to your .env. This is required if you have had the package running before June 14th.
-
-## Important Links
-
-- [Local AI community](https://thinktank.ottomator.ai/c/local-ai/18) forum over in the oTTomator Think Tank
-
-- [GitHub Kanban board](https://github.com/users/coleam00/projects/2/views/1) for feature implementation and bug squashing.
-
-- [Original Local AI Starter Kit](https://github.com/n8n-io/self-hosted-ai-starter-kit) by the n8n team
-
-- Download my N8N + OpenWebUI integration [directly on the Open WebUI site.](https://openwebui.com/f/coleam/n8n_pipe/) (more instructions below)
-
-![n8n.io - Screenshot](https://raw.githubusercontent.com/n8n-io/self-hosted-ai-starter-kit/main/assets/n8n-demo.gif)
-
-Curated by <https://github.com/n8n-io> and <https://github.com/coleam00>, it combines the self-hosted n8n
-platform with a curated list of compatible AI products and components to
-quickly get started with building self-hosted AI workflows.
-
-### What’s included
-
-✅ [**Self-hosted n8n**](https://n8n.io/) - Low-code platform with over 400
-integrations and advanced AI components
-
-✅ [**Supabase**](https://supabase.com/) - Open source database as a service -
-most widely used database for AI agents
-
-✅ [**Ollama**](https://ollama.com/) - Cross-platform LLM platform to install
-and run the latest local LLMs
-
-✅ [**Open WebUI**](https://openwebui.com/) - ChatGPT-like interface to
-privately interact with your local models and N8N agents
-
-✅ [**Flowise**](https://flowiseai.com/) - No/low code AI agent
-builder that pairs very well with n8n
-
-✅ [**Qdrant**](https://qdrant.tech/) - Open source, high performance vector
-store with an comprehensive API. Even though you can use Supabase for RAG, this was
-kept unlike Postgres since it's faster than Supabase so sometimes is the better option.
-
-✅ [**Neo4j**](https://neo4j.com/) - Knowledge graph engine that powers tools like GraphRAG, LightRAG, and Graphiti 
-
-✅ [**SearXNG**](https://searxng.org/) - Open source, free internet metasearch engine which aggregates 
-results from up to 229 search services. Users are neither tracked nor profiled, hence the fit with the local AI package.
-
-✅ [**Caddy**](https://caddyserver.com/) - Managed HTTPS/TLS for custom domains
-
-✅ [**Langfuse**](https://langfuse.com/) - Open source LLM engineering platform for agent observability
-
-## Prerequisites
-
-Before you begin, make sure you have the following software installed:
-
-- [Python](https://www.python.org/downloads/) - Required to run the setup script
-- [Git/GitHub Desktop](https://desktop.github.com/) - For easy repository management
-- [Docker/Docker Desktop](https://www.docker.com/products/docker-desktop/) - Required to run all services
-
-## Installation
-
-Clone the repository and navigate to the project directory:
-```bash
-git clone -b stable https://github.com/coleam00/local-ai-packaged.git
-cd local-ai-packaged
-```
-
-Before running the services, you need to set up your environment variables for Supabase following their [self-hosting guide](https://supabase.com/docs/guides/self-hosting/docker#securing-your-services).
-
-1. Make a copy of `.env.example` and rename it to `.env` in the root directory of the project
-2. Set the following required environment variables:
-   ```bash
-   ############
-   # N8N Configuration
-   ############
-   N8N_ENCRYPTION_KEY=
-   N8N_USER_MANAGEMENT_JWT_SECRET=
-
-   ############
-   # Supabase Secrets
-   ############
-   POSTGRES_PASSWORD=
-   JWT_SECRET=
-   ANON_KEY=
-   SERVICE_ROLE_KEY=
-   DASHBOARD_USERNAME=
-   DASHBOARD_PASSWORD=
-   POOLER_TENANT_ID=
-
-   ############
-   # Neo4j Secrets
-   ############   
-   NEO4J_AUTH=
-
-   ############
-   # Langfuse credentials
-   ############
-
-   CLICKHOUSE_PASSWORD=
-   MINIO_ROOT_PASSWORD=
-   LANGFUSE_SALT=
-   NEXTAUTH_SECRET=
-   ENCRYPTION_KEY=  
-   ```
-
-> [!IMPORTANT]
-> Make sure to generate secure random values for all secrets. Never use the example values in production.
-
-3. Set the following environment variables if deploying to production, otherwise leave commented:
-   ```bash
-   ############
-   # Caddy Config
-   ############
-
-   N8N_HOSTNAME=n8n.yourdomain.com
-   WEBUI_HOSTNAME=:openwebui.yourdomain.com
-   FLOWISE_HOSTNAME=:flowise.yourdomain.com
-   SUPABASE_HOSTNAME=:supabase.yourdomain.com
-   OLLAMA_HOSTNAME=:ollama.yourdomain.com
-   SEARXNG_HOSTNAME=searxng.yourdomain.com
-   NEO4J_HOSTNAME=neo4j.yourdomain.com
-   LETSENCRYPT_EMAIL=your-email-address
-   ```   
+1. [Быстрый старт](#быстрый-старт)
+2. [Управление сервисами](#управление-сервисами)
+3. [Настройка n8n](#настройка-n8n)
+4. [Настройка Open WebUI](#настройка-open-webui)
+5. [Рекомендации по моделям](#рекомендации-по-моделям)
+6. [Доступные сервисы](#доступные-сервисы)
+7. [Решение проблем](#решение-проблем)
 
 ---
 
-The project includes a `start_services.py` script that handles starting both the Supabase and local AI services. The script accepts a `--profile` flag to specify which GPU configuration to use.
+## 🚀 Быстрый старт
 
-### For Nvidia GPU users
+### Предварительные требования
 
-```bash
-python start_services.py --profile gpu-nvidia
-```
+- **Docker Desktop** - [Скачать](https://www.docker.com/products/docker-desktop/)
+- **Git** - для клонирования репозитория
+- **Windows 10/11** или **Linux** или **macOS**
 
-> [!NOTE]
-> If you have not used your Nvidia GPU with Docker before, please follow the
-> [Ollama Docker instructions](https://github.com/ollama/ollama/blob/main/docs/docker.md).
+### Первый запуск
 
-### For AMD GPU users on Linux
-
-```bash
-python start_services.py --profile gpu-amd
-```
-
-### For Mac / Apple Silicon users
-
-If you're using a Mac with an M1 or newer processor, you can't expose your GPU to the Docker instance, unfortunately. There are two options in this case:
-
-1. Run the starter kit fully on CPU:
-   ```bash
-   python start_services.py --profile cpu
+1. **Откройте терминал** в папке проекта:
+   ```powershell
+   cd D:\work\DiGroup\local_n8n_docker
    ```
 
-2. Run Ollama on your Mac for faster inference, and connect to that from the n8n instance:
-   ```bash
-   python start_services.py --profile none
-   ```
+2. **Проверьте файл `.env`** - он должен содержать все необходимые переменные (см. раздел "Переменные окружения")
 
-   If you want to run Ollama on your mac, check the [Ollama homepage](https://ollama.com/) for installation instructions.
-
-#### For Mac users running OLLAMA locally
-
-If you're running OLLAMA locally on your Mac (not in Docker), you need to modify the OLLAMA_HOST environment variable in the n8n service configuration. Update the x-n8n section in your Docker Compose file as follows:
-
-```yaml
-x-n8n: &service-n8n
-  # ... other configurations ...
-  environment:
-    # ... other environment variables ...
-    - OLLAMA_HOST=host.docker.internal:11434
-```
-
-Additionally, after you see "Editor is now accessible via: http://localhost:5678/":
-
-1. Head to http://localhost:5678/home/credentials
-2. Click on "Local Ollama service"
-3. Change the base URL to "http://host.docker.internal:11434/"
-
-### For everyone else
-
-```bash
-python start_services.py --profile cpu
-```
-
-### The environment argument
-The **start-services.py** script offers the possibility to pass one of two options for the environment argument, **private** (default environment) and **public**:
-- **private:** you are deploying the stack in a safe environment, hence a lot of ports can be made accessible without having to worry about security
-- **public:** the stack is deployed in a public environment, which means the attack surface should be made as small as possible. All ports except for 80 and 443 are closed
-
-The stack initialized with
-```bash
-   python start_services.py --profile gpu-nvidia --environment private
-   ```
-equals the one initialized with
-```bash
-   python start_services.py --profile gpu-nvidia
-   ```
-
-## Deploying to the Cloud
-
-### Prerequisites for the below steps
-
-- Linux machine (preferably Unbuntu) with Nano, Git, and Docker installed
-
-### Extra steps
-
-Before running the above commands to pull the repo and install everything:
-
-1. Run the commands as root to open up the necessary ports:
-   - ufw enable
-   - ufw allow 80 && ufw allow 443
-   - ufw reload
-   ---
-   **WARNING**
-
-   ufw does not shield ports published by docker, because the iptables rules configured by docker are analyzed before those configured by ufw. There is a solution to change this behavior, but that is out of scope for this project. Just make sure that all traffic runs through the caddy service via port 443. Port 80 should only be used to redirect to port 443.
-
-   ---
-2. Run the **start-services.py** script with the environment argument **public** to indicate you are going to run the package in a public environment. The script will make sure that all ports, except for 80 and 443, are closed down, e.g.
-
-```bash
-   python3 start_services.py --profile gpu-nvidia --environment public
-   ```
-
-3. Set up A records for your DNS provider to point your subdomains you'll set up in the .env file for Caddy
-to the IP address of your cloud instance.
-
-   For example, A record to point n8n to [cloud instance IP] for n8n.yourdomain.com
-
-
-**NOTE**: If you are using a cloud machine without the "docker compose" command available by default, such as a Ubuntu GPU instance on DigitalOcean, run these commands before running start_services.py:
-
-- DOCKER_COMPOSE_VERSION=$(curl -s https://api.github.com/repos/docker/compose/releases/latest | grep 'tag_name' | cut -d\\" -f4)
-- sudo curl -L "https://github.com/docker/compose/releases/download/${DOCKER_COMPOSE_VERSION}/docker-compose-linux-x86_64" -o /usr/local/bin/docker-compose
-- sudo chmod +x /usr/local/bin/docker-compose
-- sudo mkdir -p /usr/local/lib/docker/cli-plugins
-- sudo ln -s /usr/local/bin/docker-compose /usr/local/lib/docker/cli-plugins/docker-compose
-
-## ⚡️ Quick start and usage
-
-The main component of the self-hosted AI starter kit is a docker compose file
-pre-configured with network and disk so there isn’t much else you need to
-install. After completing the installation steps above, follow the steps below
-to get started.
-
-1. Open <http://localhost:5678/> in your browser to set up n8n. You’ll only
-   have to do this once. You are NOT creating an account with n8n in the setup here,
-   it is only a local account for your instance!
-2. Open the included workflow:
-   <http://localhost:5678/workflow/vTN9y2dLXqTiDfPT>
-3. Create credentials for every service:
+3. **Запустите все сервисы**:
    
-   Ollama URL: http://ollama:11434
+   **Для NVIDIA GPU:**
+   ```powershell
+   docker-compose --profile gpu-nvidia up -d
+   ```
+   
+   **Для CPU (без GPU):**
+   ```powershell
+   docker-compose --profile cpu up -d
+   ```
+   
+   **Для AMD GPU:**
+   ```powershell
+   docker-compose --profile gpu-amd up -d
+   ```
 
-   Postgres (through Supabase): use DB, username, and password from .env. IMPORTANT: Host is 'db'
-   Since that is the name of the service running Supabase
+4. **Дождитесь запуска** (30-60 секунд) и откройте:
+   - **n8n**: http://localhost:5678
+   - **Open WebUI**: http://localhost:8080
+   - **Langfuse**: http://localhost:3000
 
-   Qdrant URL: http://qdrant:6333 (API key can be whatever since this is running locally)
+---
 
-   Google Drive: Follow [this guide from n8n](https://docs.n8n.io/integrations/builtin/credentials/google/).
-   Don't use localhost for the redirect URI, just use another domain you have, it will still work!
-   Alternatively, you can set up [local file triggers](https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.localfiletrigger/).
-4. Select **Test workflow** to start running the workflow.
-5. If this is the first time you’re running the workflow, you may need to wait
-   until Ollama finishes downloading Llama3.1. You can inspect the docker
-   console logs to check on the progress.
-6. Make sure to toggle the workflow as active and copy the "Production" webhook URL!
-7. Open <http://localhost:3000/> in your browser to set up Open WebUI.
-You’ll only have to do this once. You are NOT creating an account with Open WebUI in the 
-setup here, it is only a local account for your instance!
-8. Go to Workspace -> Functions -> Add Function -> Give name + description then paste in
-the code from `n8n_pipe.py`
+## ⚙️ Управление сервисами
 
-   The function is also [published here on Open WebUI's site](https://openwebui.com/f/coleam/n8n_pipe/).
+### Запуск всех сервисов
 
-9. Click on the gear icon and set the n8n_url to the production URL for the webhook
-you copied in a previous step.
-10. Toggle the function on and now it will be available in your model dropdown in the top left! 
+```powershell
+# Для NVIDIA GPU
+docker-compose --profile gpu-nvidia up -d
 
-To open n8n at any time, visit <http://localhost:5678/> in your browser.
-To open Open WebUI at any time, visit <http://localhost:3000/>.
+# Для CPU
+docker-compose --profile cpu up -d
 
-With your n8n instance, you’ll have access to over 400 integrations and a
-suite of basic and advanced AI nodes such as
-[AI Agent](https://docs.n8n.io/integrations/builtin/cluster-nodes/root-nodes/n8n-nodes-langchain.agent/),
-[Text classifier](https://docs.n8n.io/integrations/builtin/cluster-nodes/root-nodes/n8n-nodes-langchain.text-classifier/),
-and [Information Extractor](https://docs.n8n.io/integrations/builtin/cluster-nodes/root-nodes/n8n-nodes-langchain.information-extractor/)
-nodes. To keep everything local, just remember to use the Ollama node for your
-language model and Qdrant as your vector store.
-
-> [!NOTE]
-> This starter kit is designed to help you get started with self-hosted AI
-> workflows. While it’s not fully optimized for production environments, it
-> combines robust components that work well together for proof-of-concept
-> projects. You can customize it to meet your specific needs
-
-## Upgrading
-
-To update all containers to their latest versions (n8n, Open WebUI, etc.), run these commands:
-
-```bash
-# Stop all services
-docker compose -p localai -f docker-compose.yml --profile <your-profile> down
-
-# Pull latest versions of all containers
-docker compose -p localai -f docker-compose.yml --profile <your-profile> pull
-
-# Start services again with your desired profile
-python start_services.py --profile <your-profile>
+# Для AMD GPU
+docker-compose --profile gpu-amd up -d
 ```
 
-Replace `<your-profile>` with one of: `cpu`, `gpu-nvidia`, `gpu-amd`, or `none`.
+**Что делает команда:**
+- `--profile gpu-nvidia` - запускает версию Ollama с поддержкой NVIDIA GPU
+- `up` - создает и запускает контейнеры
+- `-d` - запуск в фоновом режиме (detached)
 
-Note: The `start_services.py` script itself does not update containers - it only restarts them or pulls them if you are downloading these containers for the first time. To get the latest versions, you must explicitly run the commands above.
+### Остановка всех сервисов
 
-## Troubleshooting
+```powershell
+docker-compose --profile gpu-nvidia down
+```
 
-Here are solutions to common issues you might encounter:
+**Что делает команда:**
+- `down` - останавливает и удаляет контейнеры
+- **Важно**: Данные сохраняются в volumes, они не удаляются!
 
-### Supabase Issues
+### Остановка с удалением данных
 
-- **Supabase Pooler Restarting**: If the supabase-pooler container keeps restarting itself, follow the instructions in [this GitHub issue](https://github.com/supabase/supabase/issues/30210#issuecomment-2456955578).
+```powershell
+docker-compose --profile gpu-nvidia down -v
+```
 
-- **Supabase Analytics Startup Failure**: If the supabase-analytics container fails to start after changing your Postgres password, delete the folder `supabase/docker/volumes/db/data`.
+**⚠️ ВНИМАНИЕ**: Флаг `-v` удаляет все volumes (данные, модели, настройки)!
 
-- **If using Docker Desktop**: Go into the Docker settings and make sure "Expose daemon on tcp://localhost:2375 without TLS" is turned on
+### Перезапуск всех сервисов
 
-- **Supabase Service Unavailable** - Make sure you don't have an "@" character in your Postgres password! If the connection to the kong container is working (the container logs say it is receiving requests from n8n) but n8n says it cannot connect, this is generally the problem from what the community has shared. Other characters might not be allowed too, the @ symbol is just the one I know for sure!
+```powershell
+# Остановить
+docker-compose --profile gpu-nvidia down
 
-- **Files not Found in Supabase Folder** - If you get any errors around files missing in the supabase/ folder like .env, docker/docker-compose.yml, etc. this most likely means you had a "bad" pull of the Supabase GitHub repository when you ran the start_services.py script. Delete the supabase/ folder within the Local AI Package folder entirely and try again.
+# Запустить заново
+docker-compose --profile gpu-nvidia up -d
+```
 
-### GPU Support Issues
+Или одной командой:
+```powershell
+docker-compose --profile gpu-nvidia restart
+```
 
-- **Windows GPU Support**: If you're having trouble running Ollama with GPU support on Windows with Docker Desktop:
-  1. Open Docker Desktop settings
-  2. Enable WSL 2 backend
-  3. See the [Docker GPU documentation](https://docs.docker.com/desktop/features/gpu/) for more details
+### Перезапуск отдельного сервиса
 
-- **Linux GPU Support**: If you're having trouble running Ollama with GPU support on Linux, follow the [Ollama Docker instructions](https://github.com/ollama/ollama/blob/main/docs/docker.md).
+```powershell
+# Перезапустить только n8n
+docker restart n8n
 
-## 👓 Recommended reading
+# Перезапустить только Open WebUI
+docker restart open-webui
 
-n8n is full of useful content for getting started quickly with its AI concepts
-and nodes. If you run into an issue, go to [support](#support).
+# Перезапустить только Ollama
+docker restart ollama
+```
 
-- [AI agents for developers: from theory to practice with n8n](https://blog.n8n.io/ai-agents/)
-- [Tutorial: Build an AI workflow in n8n](https://docs.n8n.io/advanced-ai/intro-tutorial/)
-- [Langchain Concepts in n8n](https://docs.n8n.io/advanced-ai/langchain/langchain-n8n/)
-- [Demonstration of key differences between agents and chains](https://docs.n8n.io/advanced-ai/examples/agent-chain-comparison/)
-- [What are vector databases?](https://docs.n8n.io/advanced-ai/examples/understand-vector-databases/)
+### Просмотр статуса сервисов
 
-## 🎥 Video walkthrough
+```powershell
+# Все запущенные контейнеры
+docker ps
 
-- [Cole's Guide to the Local AI Starter Kit](https://youtu.be/pOsO40HSbOo)
+# Все контейнеры (включая остановленные)
+docker ps -a
 
-## 🛍️ More AI templates
+# Статус конкретного сервиса
+docker ps | findstr n8n
+```
 
-For more AI workflow ideas, visit the [**official n8n AI template
-gallery**](https://n8n.io/workflows/?categories=AI). From each workflow,
-select the **Use workflow** button to automatically import the workflow into
-your local n8n instance.
+### Просмотр логов
 
-### Learn AI key concepts
+```powershell
+# Логи n8n
+docker logs n8n
 
-- [AI Agent Chat](https://n8n.io/workflows/1954-ai-agent-chat/)
-- [AI chat with any data source (using the n8n workflow too)](https://n8n.io/workflows/2026-ai-chat-with-any-data-source-using-the-n8n-workflow-tool/)
-- [Chat with OpenAI Assistant (by adding a memory)](https://n8n.io/workflows/2098-chat-with-openai-assistant-by-adding-a-memory/)
-- [Use an open-source LLM (via HuggingFace)](https://n8n.io/workflows/1980-use-an-open-source-llm-via-huggingface/)
-- [Chat with PDF docs using AI (quoting sources)](https://n8n.io/workflows/2165-chat-with-pdf-docs-using-ai-quoting-sources/)
-- [AI agent that can scrape webpages](https://n8n.io/workflows/2006-ai-agent-that-can-scrape-webpages/)
+# Логи с обновлением в реальном времени
+docker logs -f n8n
 
-### Local AI templates
+# Последние 50 строк логов
+docker logs --tail 50 n8n
 
-- [Tax Code Assistant](https://n8n.io/workflows/2341-build-a-tax-code-assistant-with-qdrant-mistralai-and-openai/)
-- [Breakdown Documents into Study Notes with MistralAI and Qdrant](https://n8n.io/workflows/2339-breakdown-documents-into-study-notes-using-templating-mistralai-and-qdrant/)
-- [Financial Documents Assistant using Qdrant and](https://n8n.io/workflows/2335-build-a-financial-documents-assistant-using-qdrant-and-mistralai/) [ Mistral.ai](http://mistral.ai/)
-- [Recipe Recommendations with Qdrant and Mistral](https://n8n.io/workflows/2333-recipe-recommendations-with-qdrant-and-mistral/)
+# Логи Open WebUI
+docker logs open-webui
 
-## Tips & tricks
+# Логи Ollama
+docker logs ollama
+```
 
-### Accessing local files
+### Обновление сервисов
 
-The self-hosted AI starter kit will create a shared folder (by default,
-located in the same directory) which is mounted to the n8n container and
-allows n8n to access files on disk. This folder within the n8n container is
-located at `/data/shared` -- this is the path you’ll need to use in nodes that
-interact with the local filesystem.
+```powershell
+# Остановить все
+docker-compose --profile gpu-nvidia down
 
-**Nodes that interact with the local filesystem**
+# Загрузить новые версии образов
+docker-compose --profile gpu-nvidia pull
 
-- [Read/Write Files from Disk](https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.filesreadwrite/)
-- [Local File Trigger](https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.localfiletrigger/)
-- [Execute Command](https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.executecommand/)
+# Запустить с новыми версиями
+docker-compose --profile gpu-nvidia up -d
+```
 
-## 📜 License
+---
 
-This project (originally created by the n8n team, link at the top of the README) is licensed under the Apache License 2.0 - see the
-[LICENSE](LICENSE) file for details.
+## 🔧 Настройка n8n
+
+### Первый вход в n8n
+
+1. Откройте http://localhost:5678
+2. **Создайте локальный аккаунт** (это НЕ регистрация в интернете!):
+   - Email: любой (например, `admin@local.com`)
+   - Имя: ваше имя
+   - Пароль: придумайте надежный пароль
+3. После входа вы увидите интерфейс n8n
+
+### Настройка Credentials (учетных данных)
+
+#### 1. PostgreSQL Credentials
+
+**Для чего**: Хранение данных workflows, executions, и для RAG workflows
+
+1. Перейдите в **Credentials** (иконка ключа в левом меню)
+2. Нажмите **"Add Credential"** → выберите **"Postgres"**
+3. Заполните:
+   - **Name**: `Postgres account` (или любое имя)
+   - **Host**: `postgres` ⚠️ **ВАЖНО: не localhost!**
+   - **Database**: `postgres`
+   - **User**: `postgres`
+   - **Password**: `SecurePostgres2024!` (из вашего .env файла)
+   - **Port**: `5432`
+4. Нажмите **"Test"** → должно показать успех
+5. Нажмите **"Save"**
+
+#### 2. Ollama Credentials
+
+**Для чего**: Использование локальных LLM моделей в workflows
+
+1. В **Credentials** нажмите **"Add Credential"** → выберите **"Ollama"**
+2. Заполните:
+   - **Name**: `Ollama account` (или любое имя)
+   - **Base URL**: `http://ollama:11434/v1` ⚠️ **КРИТИЧЕСКИ ВАЖНО: с `/v1` в конце!**
+   - **API Key**: можно оставить пустым (для локального Ollama не требуется)
+3. Нажмите **"Test"** → должно показать успех
+4. Нажмите **"Save"**
+
+**Почему `/v1`?** n8n использует OpenAI-совместимый API, а Ollama предоставляет его на `/v1` endpoint.
+
+#### 3. OpenAI Credentials (для Ollama через OpenAI API)
+
+**Для чего**: Использование Ollama моделей в AI Agent узлах
+
+1. В **Credentials** нажмите **"Add Credential"** → выберите **"OpenAI"**
+2. Заполните:
+   - **Name**: `OpenAi account` (или любое имя)
+   - **API Key**: любое значение (например, `ollama-local`) - не используется
+   - **Base URL**: `http://ollama:11434/v1` ⚠️ **С `/v1`!**
+3. Нажмите **"Test"** → должно показать успех
+4. Нажмите **"Save"**
+
+### Настройка Workflow V3 Local Agentic RAG AI Agent
+
+#### Шаг 1: Откройте workflow
+
+1. В n8n перейдите в **Workflows**
+2. Найдите **"V3 Local Agentic RAG AI Agent"**
+3. Откройте его
+
+#### Шаг 2: Настройте узлы
+
+Проверьте каждый узел и выберите правильные credentials:
+
+**Embeddings Ollama / Embeddings Ollama1:**
+- **Credential**: выберите "Ollama account"
+- **Model**: должен автоматически показать `nomic-embed-text:latest`
+
+**Ollama (Change Base URL):**
+- **Credential**: выберите "OpenAi account"
+- **Model**: выберите модель `qwen2.5:7b-instruct-q4_K_M` (загружается автоматически при старте)
+
+**Все Postgres узлы:**
+- **Credential**: выберите "Postgres account"
+
+**Postgres PGVector Store / Postgres PGVector Store1:**
+- **Credential**: выберите "Postgres account"
+- **Table Name**: `documents_pg` (уже создана)
+
+#### Шаг 3: Создайте таблицы (один раз)
+
+В workflow есть узлы для создания таблиц. Запустите их один раз:
+
+1. Найдите узел **"Create Document Metadata Table"**
+2. Нажмите **"Execute Node"** (кнопка справа)
+3. Найдите узел **"Create Document Rows Table"**
+4. Нажмите **"Execute Node"**
+
+Эти узлы создадут необходимые таблицы в PostgreSQL.
+
+#### Шаг 4: Активируйте workflow
+
+**⚠️ КРИТИЧЕСКИ ВАЖНО**: Без активации webhook будет возвращать ошибку 404!
+
+1. В правом верхнем углу workflow найдите **переключатель активации** (toggle switch)
+2. **Активируйте workflow** (должен стать зелёным/активным)
+3. После активации webhook будет доступен
+
+#### Шаг 5: Проверьте Webhook URL
+
+После активации workflow:
+
+1. Найдите узел **"Webhook"** в workflow
+2. Скопируйте **Production URL** (например: `http://localhost:5678/webhook/bf4dd093-bb02-472c-9454-7ab9af97bd1d`)
+3. Этот URL можно использовать для вызова workflow извне
+
+### Использование Workflow V3
+
+#### Загрузка документов
+
+1. Скопируйте файлы (PDF, TXT, CSV, Excel) в папку:
+   ```
+   D:\work\DiGroup\local_n8n_docker\shared\
+   ```
+2. Workflow автоматически обработает их при добавлении/изменении:
+   - Извлечет текст
+   - Создаст эмбеддинги
+   - Сохранит в векторную базу данных
+
+#### Использование через Chat
+
+1. В workflow нажмите на узел **"When chat message received"**
+2. Используйте встроенный чат интерфейс
+3. Задавайте вопросы - агент будет использовать RAG для ответов
+
+#### Использование через Webhook
+
+```powershell
+# Тест webhook
+Invoke-WebRequest -Uri "http://localhost:5678/webhook/bf4dd093-bb02-472c-9454-7ab9af97bd1d" `
+  -Method POST `
+  -ContentType "application/json" `
+  -Body '{"chatInput": "Привет, что ты умеешь?", "sessionId": "test123"}'
+```
+
+---
+
+## 🎨 Настройка Open WebUI
+
+### Первый вход в Open WebUI
+
+1. Откройте http://localhost:8080
+2. **Создайте аккаунт**:
+   - Email: любой (например, `admin@local.com`)
+   - Пароль: придумайте надежный пароль
+3. После входа вы увидите интерфейс Open WebUI
+
+### Настройка подключений (Connections)
+
+#### 1. Ollama (локальные модели)
+
+1. Перейдите в **Settings** → **Connections**
+2. Найдите **Ollama** или нажмите **"Add Connection"**
+3. Настройки:
+   - **Base URL**: `http://ollama:11434`
+   - **API Key**: не требуется
+4. Сохраните
+
+#### 2. OpenRouter (бесплатные облачные модели)
+
+1. Получите API ключ на https://openrouter.ai/keys
+2. Добавьте ключ в `.env` файл:
+   ```env
+   OPENROUTER_API_KEY=sk-or-v1-your-key-here
+   ```
+3. Перезапустите Open WebUI:
+   ```powershell
+   docker restart open-webui
+   ```
+4. В Open WebUI: **Settings** → **Connections** → **OpenRouter**
+5. Модели появятся автоматически
+
+**Бесплатные модели OpenRouter:**
+- `mistralai/devstral-2:2512` (free)
+- `nex-ai/deepseek-v3.1-nex-n1` (free)
+- И другие на https://openrouter.ai/models
+
+#### 3. Ollama Cloud (облачные модели Ollama)
+
+1. Получите API ключ на https://ollama.com/cloud
+2. Добавьте ключ в `.env` файл:
+   ```env
+   OLLAMA_CLOUD_API_KEY=your-ollama-cloud-key-here
+   ```
+3. Перезапустите Open WebUI
+4. В Open WebUI: **Settings** → **Connections** → **Ollama Cloud**
+
+**Облачные модели Ollama:**
+- `gpt-oss:120b-cloud` - мощная модель OpenAI (120B параметров)
+- `qwen3-coder:480b-cloud` - модель для программирования
+- И другие на https://ollama.com/search?c=cloud
+
+#### 4. Другие провайдеры (опционально)
+
+**OpenAI:**
+1. Получите ключ на https://platform.openai.com/api-keys
+2. Добавьте в `.env`: `OPENAI_API_KEY=sk-your-key-here`
+3. Перезапустите Open WebUI
+
+**Anthropic (Claude):**
+1. Получите ключ на https://console.anthropic.com/
+2. Добавьте в `.env`: `ANTHROPIC_API_KEY=sk-ant-your-key-here`
+3. Перезапустите Open WebUI
+
+**Google (Gemini):**
+1. Получите ключ на https://aistudio.google.com/app/apikey
+2. Добавьте в `.env`: `GOOGLE_GENERATIVE_AI_API_KEY=your-key-here`
+3. Перезапустите Open WebUI
+
+### Интеграция с n8n
+
+Open WebUI может использовать workflows из n8n:
+
+1. В Open WebUI: **Settings** → **Integrations**
+2. Найдите **n8n Integration**
+3. Настройки:
+   - **URL**: `http://n8n:5678` (или `http://localhost:5678`)
+   - **API Key**: не требуется (если n8n без аутентификации)
+4. Сохраните
+
+Теперь вы можете использовать n8n workflows как "модели" в Open WebUI!
+
+---
+
+## 🎯 Рекомендации по моделям
+
+### Локальные модели (Ollama)
+
+#### Для чата и общих задач:
+
+**Рекомендуемые модели:**
+
+1. **qwen2.5:7b-instruct-q4_K_M** (4.7 GB) ⭐ **РЕКОМЕНДУЕТСЯ**
+   - Отличное качество ответов
+   - Быстрая работа
+   - Поддерживает русский язык
+   - Хорошо для большинства задач
+   - **Загрузка**: `docker exec ollama ollama pull qwen2.5:7b-instruct-q4_K_M`
+
+2. **llama3.1:8b** (4.9 GB)
+   - Очень хорошее качество
+   - Отличная поддержка кода
+   - **Загрузка**: `docker exec ollama ollama pull llama3.1:8b`
+
+3. **mistral:7b** (4.1 GB)
+   - Быстрая и эффективная
+   - Хорошо для простых задач
+   - **Загрузка**: `docker exec ollama ollama pull mistral:7b`
+
+#### Для программирования:
+
+1. **deepseek-coder:6.7b** (3.8 GB)
+   - Специализированная модель для кода
+   - Отличное понимание программирования
+   - **Загрузка**: `docker exec ollama ollama pull deepseek-coder:6.7b`
+
+2. **codellama:7b** (3.8 GB)
+   - От Meta, специализация на код
+   - **Загрузка**: `docker exec ollama ollama pull codellama:7b`
+
+#### Для эмбеддингов (векторный поиск):
+
+**nomic-embed-text** (274 MB) ⭐ **ОБЯЗАТЕЛЬНО**
+- Используется в RAG workflows
+- Уже загружается автоматически
+- **Загрузка**: `docker exec ollama ollama pull nomic-embed-text`
+
+#### Для мощных задач (требует много памяти):
+
+1. **qwen2.5:14b-instruct** (8.6 GB)
+   - Лучшее качество, но медленнее
+   - **Загрузка**: `docker exec ollama ollama pull qwen2.5:14b-instruct`
+
+2. **llama3.1:70b** (40 GB) ⚠️ **Требует много RAM**
+   - Очень мощная модель
+   - Только для мощных систем
+   - **Загрузка**: `docker exec ollama ollama pull llama3.1:70b`
+
+### Облачные модели (OpenRouter - бесплатные)
+
+**Рекомендуемые бесплатные модели:**
+
+1. **Mistral: Devstral 2 2512** (free)
+   - ID: `mistralai/devstral-2:2512`
+   - Отличное качество
+   - Хорошо для кода и общих задач
+
+2. **Nex AGI: DeepSeek V3.1 Nex N1** (free)
+   - ID: `nex-ai/deepseek-v3.1-nex-n1`
+   - Очень мощная модель
+   - Отличное качество ответов
+
+3. **Google: Gemma 2 27B** (free)
+   - ID: `google/gemma-2-27b-it:free`
+   - Хорошее качество от Google
+
+**Как использовать:**
+1. Получите ключ на https://openrouter.ai/keys
+2. Добавьте в `.env`: `OPENROUTER_API_KEY=sk-or-v1-your-key`
+3. Перезапустите Open WebUI
+4. Модели появятся в списке автоматически
+
+### Облачные модели (Ollama Cloud)
+
+**Рекомендуемые модели:**
+
+1. **gpt-oss:120b-cloud** ⭐ **САМАЯ МОЩНАЯ**
+   - 120 миллиардов параметров
+   - Отличное качество
+   - Требует API ключ Ollama Cloud
+
+2. **qwen3-coder:480b-cloud**
+   - Огромная модель для программирования
+   - 480 миллиардов параметров
+
+**Как использовать:**
+1. Получите ключ на https://ollama.com/cloud
+2. Добавьте в `.env`: `OLLAMA_CLOUD_API_KEY=your-key`
+3. Перезапустите Open WebUI
+
+### Рекомендации по выбору
+
+**Для начала:**
+- Локально: `qwen2.5:7b-instruct-q4_K_M` (быстро, качественно)
+- Облако: `mistralai/devstral-2:2512` (бесплатно, отличное качество)
+
+**Для серьезных задач:**
+- Локально: `qwen2.5:14b-instruct` (если есть память)
+- Облако: `gpt-oss:120b-cloud` (самое лучшее качество)
+
+**Для программирования:**
+- Локально: `deepseek-coder:6.7b`
+- Облако: `qwen3-coder:480b-cloud`
+
+**Для экономии ресурсов:**
+- Используйте облачные бесплатные модели (OpenRouter)
+- Или маленькие локальные модели (mistral:7b)
+
+---
+
+## 🌐 Доступные сервисы
+
+| Сервис | URL | Описание | Порт |
+|--------|-----|----------|------|
+| **n8n** | http://localhost:5678 | Платформа автоматизации и AI workflows | 5678 |
+| **Open WebUI** | http://localhost:8080 | Интерфейс для чата с AI моделями | 8080 |
+| **Langfuse** | http://localhost:3000 | Аналитика и мониторинг AI | 3000 |
+| **Flowise** | http://localhost:3001 | Визуальный конструктор AI агентов | 3001 |
+| **Ollama API** | http://localhost:11434 | API для локальных моделей | 11434 |
+| **Neo4j Browser** | http://localhost:7474 | Графовая база данных | 7474 |
+| **Qdrant** | http://localhost:6333 | Векторная база данных | 6333 |
+| **SearXNG** | http://localhost:8081 | Приватная поисковая система | 8081 |
+| **PostgreSQL** | localhost:5432 | Основная база данных | 5432 |
+| **MinIO Console** | http://localhost:9001 | S3-совместимое хранилище | 9001 |
+
+---
+
+## 🔐 Переменные окружения (.env файл)
+
+Файл `.env` должен содержать следующие переменные:
+
+```env
+############
+# N8N Configuration
+############
+# Ключи шифрования для n8n (сгенерируйте через: openssl rand -hex 32)
+N8N_ENCRYPTION_KEY=your-encryption-key-here
+N8N_USER_MANAGEMENT_JWT_SECRET=your-jwt-secret-here
+
+############
+# Postgres Database
+############
+# Пароль для PostgreSQL (используется n8n, Langfuse, и RAG workflows)
+POSTGRES_PASSWORD=SecurePostgres2024!
+POSTGRES_HOST=postgres
+POSTGRES_DB=postgres
+POSTGRES_PORT=5432
+POSTGRES_USER=postgres
+POSTGRES_VERSION=17
+
+############
+# Neo4j 
+############
+# Формат: username/password
+NEO4J_AUTH=neo4j/SecureNeo4j2024!
+
+############
+# Langfuse credentials
+############
+# Сгенерируйте через: openssl rand -hex 32
+CLICKHOUSE_PASSWORD=your-clickhouse-password
+MINIO_ROOT_PASSWORD=your-minio-password
+LANGFUSE_SALT=your-langfuse-salt
+NEXTAUTH_SECRET=your-nextauth-secret
+ENCRYPTION_KEY=your-encryption-key
+
+############
+# Flowise
+############
+FLOWISE_USERNAME=admin
+FLOWISE_PASSWORD=SecureFlowise2024!
+
+############
+# Redis
+############
+REDIS_AUTH=LOCALONLYREDIS
+
+############
+# Облачные AI API ключи (опционально)
+############
+# OpenRouter - для бесплатных моделей
+OPENROUTER_API_KEY=
+
+# Ollama Cloud - для облачных моделей Ollama
+OLLAMA_CLOUD_API_KEY=
+
+# Другие провайдеры
+OPENAI_API_KEY=
+ANTHROPIC_API_KEY=
+GOOGLE_GENERATIVE_AI_API_KEY=
+```
+
+**Как сгенерировать ключи:**
+
+```powershell
+# В PowerShell (для Windows)
+[Convert]::ToBase64String((1..32 | ForEach-Object { Get-Random -Minimum 0 -Maximum 256 }))
+
+# Или используйте онлайн генератор: https://www.random.org/strings/
+```
+
+---
+
+## 🐛 Решение проблем
+
+### n8n не запускается
+
+**Проблема**: Контейнер n8n постоянно перезапускается
+
+**Решение**:
+1. Проверьте логи: `docker logs n8n`
+2. Проверьте, что PostgreSQL запущен: `docker ps | findstr postgres`
+3. Проверьте пароль в `.env`: должен совпадать с `POSTGRES_PASSWORD`
+4. Проверьте, что порт 5678 свободен: `netstat -an | findstr 5678`
+
+### Ошибка "Couldn't connect" в Ollama credentials
+
+**Проблема**: n8n не может подключиться к Ollama
+
+**Решение**:
+1. Проверьте URL: должен быть `http://ollama:11434/v1` (с `/v1`!)
+2. Проверьте, что Ollama запущен: `docker ps | findstr ollama`
+3. Проверьте логи Ollama: `docker logs ollama`
+
+### Webhook возвращает 404
+
+**Проблема**: `"The requested webhook is not registered"`
+
+**Решение**:
+1. **Workflow должен быть АКТИВИРОВАН!** (зелёный переключатель в правом верхнем углу)
+2. Проверьте, что workflow сохранён
+3. Перезапустите n8n: `docker restart n8n`
+
+### Embeddings не загружает модели
+
+**Проблема**: "Error fetching options from Embeddings Ollama"
+
+**Решение**:
+1. Проверьте Base URL: `http://ollama:11434/v1` (с `/v1`!)
+2. Проверьте, что Ollama запущен
+3. Проверьте, что модель загружена: `docker exec ollama ollama list`
+
+### Open WebUI показывает ошибку 500
+
+**Проблема**: Open WebUI не загружается или показывает ошибку
+
+**Решение**:
+1. Проверьте логи: `docker logs open-webui`
+2. Перезапустите: `docker restart open-webui`
+3. Подождите 1-2 минуты (первый запуск долгий)
+
+### PostgreSQL ошибки
+
+**Проблема**: Ошибки подключения к базе данных
+
+**Решение**:
+1. Проверьте, что контейнер запущен: `docker ps | findstr postgres`
+2. Проверьте credentials в n8n (Host: `postgres`, не `localhost`)
+3. Проверьте пароль в `.env`
+
+### Модели Ollama не загружаются
+
+**Проблема**: Модели не появляются в списке
+
+**Решение**:
+1. Проверьте загрузку: `docker logs ollama-pull-llama`
+2. Загрузите вручную: `docker exec ollama ollama pull qwen2.5:7b-instruct-q4_K_M`
+3. Проверьте список: `docker exec ollama ollama list`
+
+---
+
+## 📚 Дополнительные ресурсы
+
+- [Документация n8n](https://docs.n8n.io/)
+- [Документация Ollama](https://ollama.com/docs)
+- [Документация Open WebUI](https://docs.openwebui.com/)
+- [OpenRouter Models](https://openrouter.ai/models)
+- [Ollama Cloud Models](https://ollama.com/search?c=cloud)
+
+---
+
+## 📝 Структура проекта
+
+```
+local_n8n_docker/
+├── docker-compose.yml          # Основной файл конфигурации
+├── .env                        # Переменные окружения (создайте из .env.example)
+├── README.md                    # Эта инструкция
+├── n8n/
+│   └── backup/                 # Бэкапы workflows и credentials
+│       └── workflows/         # Сохраненные workflows
+├── shared/                     # Общая папка для документов (RAG workflows)
+├── neo4j/                      # Данные Neo4j
+└── searxng/                    # Конфигурация SearXNG
+```
+
+---
+
+## 🔄 Обновление
+
+Для обновления всех сервисов до последних версий:
+
+```powershell
+# Остановить все
+docker-compose --profile gpu-nvidia down
+
+# Загрузить новые версии
+docker-compose --profile gpu-nvidia pull
+
+# Запустить заново
+docker-compose --profile gpu-nvidia up -d
+```
+
+**Важно**: Данные сохраняются в volumes, они не удаляются при обновлении!
+
+---
+
+## 💡 Полезные команды
+
+```powershell
+# Просмотр использования ресурсов
+docker stats
+
+# Очистка неиспользуемых образов
+docker image prune -a
+
+# Просмотр volumes
+docker volume ls
+
+# Удаление всех остановленных контейнеров
+docker container prune
+
+# Просмотр сетей
+docker network ls
+```
+
+---
+
+## 📞 Поддержка
+
+Если возникли проблемы:
+1. Проверьте логи: `docker logs <container_name>`
+2. Проверьте статус: `docker ps -a`
+3. Перезапустите сервис: `docker restart <container_name>`
+
+---
+
+**Удачной работы с локальным AI стеком! 🚀**

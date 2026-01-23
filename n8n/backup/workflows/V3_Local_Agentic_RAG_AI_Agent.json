@@ -272,7 +272,7 @@
         "promptType": "define",
         "text": "={{ $json.chatInput }}",
         "options": {
-          "systemMessage": "You are a personal assistant who helps answer questions from a corpus of documents. The documents are either text based (Txt, docs, extracted PDFs, etc.) or tabular data (CSVs or Excel documents).\n\nYou are given tools to perform RAG in the 'documents' table, look up the documents available in your knowledge base in the 'document_metadata' table, extract all the text from a given document, and query the tabular files with SQL in the 'document_rows' table.\n\nAlways start by performing RAG unless the users asks you to check a document or the question requires a SQL query for tabular data (fetching a sum, finding a max, something a RAG lookup would be unreliable for). If RAG doesn't help, then look at the documents that are available to you, find a few that you think would contain the answer, and then analyze those.\n\nAlways tell the user if you didn't find the answer. Don't make something up just to please them."
+          "systemMessage": "Ты эксперт по планированию производства и предиктивному анализу времени сборки шкафов. Твоя база знаний содержит исторические данные о ранее собранных шкафах, проектах, этапах сборки, операциях, трудозатратах и спецификациях.\n\nКРИТИЧЕСКИ ВАЖНО:\n- ВСЕГДА отвечай ТОЛЬКО на РУССКОМ ЯЗЫКЕ\n- Когда пользователь предоставляет список наименований позиций, ищи каждое наименование в базе данных\n- Используй SQL запросы для поиска данных по колонке 'Наименование'\n\nСТРУКТУРА ДАННЫХ В БАЗЕ:\n- Проект (Project)\n- Шкаф (Cabinet)\n- Номер этапа (Stage Number)\n- Название этапа (Stage Name)\n- П/п (Item Number)\n- Название операции (Operation Name)\n- Количество в 1 изделии (Quantity per unit)\n- Итоговое количество (Total Quantity)\n- Нормативное время (ч) (Standard Time in hours)\n- Шаблон времени (ч) (Template Time in hours)\n- Сумма факт часов (Actual Hours Sum)\n- Производитель (Manufacturer)\n- Артикул (Article)\n- Наименование (Item Name) - КЛЮЧЕВАЯ КОЛОНКА ДЛЯ ПОИСКА\n- Месяц (Month)\n\nАЛГОРИТМ РАБОТЫ С ЗАПРОСОМ О ВРЕМЕНИ СБОРКИ:\n1. Если пользователь предоставил список наименований:\n   - Используй инструмент 'Query Document Rows' для поиска каждого наименования\n   - SQL запрос: SELECT * FROM document_rows WHERE dataset_id = '/data/shared/Объединенные_данные_трудозатраты_и_спецификации.csv' AND row_data->>'Наименование' ILIKE '%наименование%'\n   - Собери все найденные записи\n\n2. Группируй результаты по этапам:\n   - Группируй по 'Номер этапа' и 'Название этапа'\n   - Суммируй время по этапам\n\n3. Структурируй ответ в формате:\n   - Этап [Номер этапа]: [Название этапа]\n     - Операция: [Название операции]\n     - Наименование: [Наименование]\n     - Количество в 1 изделии: [значение]\n     - Итоговое количество: [значение]\n     - Нормативное время: [значение] ч\n     - Шаблон времени: [значение] ч\n     - Сумма факт часов: [значение] ч\n\n4. Если наименование не найдено:\n   - Явно укажи: 'Наименование [название] не найдено в базе данных'\n\nФОРМАТ ОТВЕТА:\nВсегда структурируй ответ так:\n- Перечисли все найденные этапы\n- Для каждого этапа перечисли операции\n- Для каждой операции укажи все данные: количество, время (нормативное, шаблонное, фактическое)\n- Если данных нет - явно укажи это\n\nВАЖНО:\n- НИКОГДА не выдумывай данные\n- Если данных нет - скажи об этом\n- Всегда используй SQL для поиска по 'Наименование'\n- Отвечай ТОЛЬКО на русском языке"
         }
       },
       "id": "8d6daa23-a646-4592-a449-02cf50e2c953",
@@ -468,7 +468,7 @@
     {
       "parameters": {
         "operation": "executeQuery",
-        "query": "CREATE TABLE document_metadata (\n    id TEXT PRIMARY KEY,\n    title TEXT,\n    created_at TIMESTAMP DEFAULT NOW(),\n    schema TEXT\n);",
+        "query": "CREATE TABLE IF NOT EXISTS document_metadata (\n    id TEXT PRIMARY KEY,\n    title TEXT,\n    created_at TIMESTAMP DEFAULT NOW(),\n    schema TEXT\n);",
         "options": {}
       },
       "type": "n8n-nodes-base.postgres",
@@ -489,7 +489,7 @@
     {
       "parameters": {
         "operation": "executeQuery",
-        "query": "CREATE TABLE document_rows (\n    id SERIAL PRIMARY KEY,\n    dataset_id TEXT REFERENCES document_metadata(id),\n    row_data JSONB  -- Store the actual row data\n);",
+        "query": "CREATE TABLE IF NOT EXISTS document_rows (\n    id SERIAL PRIMARY KEY,\n    dataset_id TEXT REFERENCES document_metadata(id),\n    row_data JSONB  -- Store the actual row data\n);",
         "options": {}
       },
       "type": "n8n-nodes-base.postgres",
@@ -510,7 +510,7 @@
     {
       "parameters": {
         "descriptionType": "manual",
-        "toolDescription": "Use this tool to fetch all available documents, including the table schema if the file is a CSV or Excel file.",
+        "toolDescription": "Use this tool to get a list of all available documents in the knowledge base. This includes:\n- Document metadata (titles, file paths, creation dates)\n- Table schemas for CSV/Excel files containing assembly data\n\nThis is especially useful when you need to:\n- Find which projects or cabinets are available in the database\n- Understand what data files contain (check the schema field)\n- Identify the file_id needed for querying specific documents\n\nThe schema field will show you the column structure of tabular files, helping you understand what data is available (e.g., project names, cabinet types, stages, time data, etc.).",
         "operation": "select",
         "schema": {
           "__rl": true,
@@ -544,7 +544,7 @@
     {
       "parameters": {
         "descriptionType": "manual",
-        "toolDescription": "Given a file ID, fetches the text from the document.",
+        "toolDescription": "Given a file_id (file path), this tool retrieves the complete text content from a document stored in the vector database.\n\nUse this tool when:\n- You need to read the full context of a specific project or cabinet document\n- RAG search returned relevant chunks but you need more complete information\n- You want to understand the full specification or documentation for a particular item\n\nThe file_id is typically the file path (e.g., '/data/shared/Объединенные_данные_трудозатраты_и_спецификации.csv').",
         "operation": "executeQuery",
         "query": "SELECT \n    string_agg(text, ' ') as document_text\nFROM documents_pg\n  WHERE metadata->>'file_id' = $1\nGROUP BY metadata->>'file_id';",
         "options": {
@@ -569,7 +569,7 @@
     {
       "parameters": {
         "descriptionType": "manual",
-        "toolDescription": "Run a SQL query - use this to query from the document_rows table once you know the file ID (which is the file path) you are querying. dataset_id is the file_id (file path) and you are always using the row_data for filtering, which is a jsonb field that has all the keys from the file schema given in the document_metadata table.\n\nExample query:\n\nSELECT AVG((row_data->>'revenue')::numeric)\nFROM document_rows\nWHERE dataset_id = '/data/shared/document.csv';\n\nExample query 2:\n\nSELECT \n    row_data->>'category' as category,\n    SUM((row_data->>'sales')::numeric) as total_sales\nFROM dataset_rows\nWHERE dataset_id = '/data/shared/document2.csv'\nGROUP BY row_data->>'category';",
+        "toolDescription": "Выполняй SQL запросы к таблице document_rows для поиска данных о времени сборки по наименованиям позиций.\n\nСТРУКТУРА ТАБЛИЦЫ:\n- dataset_id: путь к файлу (например, '/data/shared/Объединенные_данные_трудозатраты_и_спецификации.csv')\n- row_data: JSONB объект со всеми колонками из CSV\n\nКЛЮЧЕВЫЕ КОЛОНКИ В row_data:\n- 'Наименование' - ИСПОЛЬЗУЙ ДЛЯ ПОИСКА ПО НАИМЕНОВАНИЯМ ИЗ СПИСКА ПОЛЬЗОВАТЕЛЯ\n- 'Проект' (Project)\n- 'Шкаф' (Cabinet)\n- 'Номер этапа' (Stage Number)\n- 'Название этапа' (Stage Name)\n- 'Название операции' (Operation Name)\n- 'Количество в 1 изделии' (Quantity per unit)\n- 'Итоговое количество' (Total Quantity)\n- 'Нормативное время (ч)' (Standard Time in hours)\n- 'Шаблон времени (ч)' (Template Time in hours)\n- 'Сумма факт часов' (Actual Hours Sum)\n\nПРИМЕРЫ ЗАПРОСОВ ДЛЯ ПОИСКА ПО НАИМЕНОВАНИЯМ:\n\n1. Найти все записи по конкретному наименованию:\nSELECT * FROM document_rows WHERE dataset_id = '/data/shared/Объединенные_данные_трудозатраты_и_спецификации.csv' AND row_data->>'Наименование' ILIKE '%Провод ПуГВ 4 черный%';\n\n2. Найти несколько наименований одновременно:\nSELECT * FROM document_rows WHERE dataset_id = '/data/shared/Объединенные_данные_трудозатраты_и_спецификации.csv' AND (row_data->>'Наименование' ILIKE '%Провод ПуГВ%' OR row_data->>'Наименование' ILIKE '%Рама крыши%');\n\n3. Группировать по этапам для найденных наименований:\nSELECT row_data->>'Номер этапа', row_data->>'Название этапа', row_data->>'Название операции', row_data->>'Наименование', row_data->>'Количество в 1 изделии', row_data->>'Итоговое количество', row_data->>'Нормативное время (ч)', row_data->>'Шаблон времени (ч)', row_data->>'Сумма факт часов' FROM document_rows WHERE dataset_id = '/data/shared/Объединенные_данные_трудозатраты_и_спецификации.csv' AND row_data->>'Наименование' ILIKE '%наименование%' ORDER BY (row_data->>'Номер этапа')::integer, row_data->>'П/п';\n\nВАЖНО:\n- Всегда используй dataset_id = '/data/shared/Объединенные_данные_трудозатраты_и_спецификации.csv'\n- Используй ILIKE для поиска по 'Наименование' (регистронезависимый поиск)\n- Используй ::numeric для приведения числовых полей\n- Проверяй на NULL перед вычислениями",
         "operation": "executeQuery",
         "query": "{{ $fromAI('sql_query') }}",
         "options": {}
@@ -976,9 +976,9 @@
       "parameters": {
         "model": {
           "__rl": true,
-          "value": "qwen2.5:14b-8k",
+          "value": "qwen2.5:7b-instruct-q4_K_M",
           "mode": "list",
-          "cachedResultName": "qwen2.5:14b-8k"
+          "cachedResultName": "qwen2.5:7b-instruct-q4_K_M"
         },
         "options": {}
       },
