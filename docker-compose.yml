@@ -320,7 +320,7 @@ services:
   langfuse-web:
     image: langfuse/langfuse:3
     container_name: langfuse-web
-    restart: always
+    restart: unless-stopped
     depends_on: *langfuse-depends-on  # Те же зависимости, что и worker
     ports:
       - "3000:3000"            # Веб-интерфейс Langfuse

@@ -1,9 +1,9 @@
 services:
   analytics:
-    ports: !reset null
+    ports: []
 
   kong:
-    ports: !reset null
+    ports: []
 
   supavisor:
-    ports: !reset null
+    ports: []

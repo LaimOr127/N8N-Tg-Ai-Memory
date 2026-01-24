@@ -23,13 +23,28 @@ secrets/
 volumes/
 shared/
 shared-backup/
+shared/**/*
+!shared/.gitkeep
+!shared/README.md
+
+# Neo4j
 neo4j/data/
 neo4j/logs/
 neo4j/plugins/
-supabase/docker/volumes/
+neo4j/import/
+neo4j/conf/neo4j.conf
+neo4j/conf/neo4j.conf.bak
+
+# Supabase volumes (все данные БД)
 supabase/docker/volumes/db/data/
+supabase/docker/volumes/db/logs/
 supabase/docker/volumes/storage/
 supabase/docker/volumes/logs/
+supabase/docker/volumes/api/
+supabase/docker/volumes/functions/
+supabase/docker/volumes/pooler/
+supabase/.temp/
+supabase/.branches/
 
 # ----------------------------------------------------------------------------
 # Базы данных
@@ -166,6 +181,9 @@ yarn-error.log*
 .dockerignore
 docker-compose.override.private.yml
 *.dockerignore
+docker-compose.override.local.yml
+*.pid
+*.sock
 
 # ----------------------------------------------------------------------------
 # Резервные копии
@@ -178,7 +196,7 @@ docker-compose.override.private.yml
 backup_*/
 
 # ----------------------------------------------------------------------------
-# Большие файлы и медиа (опционально)
+# Большие файлы и медиа
 # ----------------------------------------------------------------------------
 *.zip
 *.tar
@@ -188,11 +206,24 @@ backup_*/
 *.iso
 *.dmg
 
+# Excel и другие большие документы (если не нужны в репозитории)
+# Раскомментируйте, если не хотите хранить Excel файлы
+# *.xlsx
+# *.xls
+# *.xlsm
+
 # ----------------------------------------------------------------------------
 # Специфичные для проекта
 # ----------------------------------------------------------------------------
 # Файлы с оптимизацией (если содержат чувствительные данные)
 # optimize_agent_prompts.json - оставляем, если это не секреты
+
+# Дополнительные паттерны для Docker и контейнеров
+*.pid
+*.lock
+store_lock
+postmaster.pid
+*.opts
 
 # ----------------------------------------------------------------------------
 # Тестовые файлы
