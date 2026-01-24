@@ -154,11 +154,37 @@ services:
       - ENABLE_N8N_INTEGRATION=true
       # Включить поддержку n8n chat triggers
       - N8N_CHAT_TRIGGER_ENABLED=true
+      # URL прокси-сервиса для интеграции с n8n (OpenAI-совместимый API)
+      - N8N_PROXY_URL=http://n8n-proxy:3002
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
       # Сохранение чатов, настроек и пользователей
       - open-webui:/app/backend/data
+      # Доступ к shared папке для загрузки файлов в n8n workflows
+      - ./shared:/data/shared
+
+  # --------------------------------------------------------------------------
+  # N8N PROXY - Прокси-сервис для интеграции Open WebUI с n8n
+  # --------------------------------------------------------------------------
+  n8n-proxy:
+    build:
+      context: ./n8n-proxy
+      dockerfile: Dockerfile
+    container_name: n8n-proxy
+    restart: unless-stopped
+    ports:
+      - "3002:3002"            # Прокси-сервис для интеграции
+    environment:
+      - N8N_WEBHOOK_URL=http://n8n:5678/webhook/chat/e104e40e-6134-4825-a6f0-8a646d882662
+      - SHARED_FOLDER=/data/shared
+    volumes:
+      # Доступ к shared папке для загрузки файлов
+      - ./shared:/data/shared
+      # HTML интерфейс
+      - ./n8n-webui-interface.html:/app/public/index.html:ro
+    depends_on:
+      - n8n
 
   # --------------------------------------------------------------------------
   # N8N-IMPORT - Импорт workflows и credentials при первом запуске
