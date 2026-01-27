@@ -61,10 +61,17 @@ x-n8n: &service-n8n
 # ----------------------------------------------------------------------------
 x-ollama: &service-ollama
   image: ollama/ollama:latest  # Образ Ollama для запуска локальных моделей
-  container_name: ollama        # Фиксированное имя контейнера для удобства
+  # Уникальное имя контейнера, чтобы не конфликтовать с другими проектами
+  container_name: ollama-local-n8n
+  # Явный DNS-алиас внутри сети проекта, чтобы все сервисы могли обращаться как "ollama"
+  networks:
+    default:
+      aliases:
+        - ollama
   restart: unless-stopped       # Автоматически перезапускать при сбое
   ports:
-    - "11434:11434"             # Порт API Ollama (для загрузки и использования моделей)
+    # Внешний порт 11436, чтобы не конфликтовать с другими Ollama на хосте
+    - "11436:11434"             # Порт API Ollama (для загрузки и использования моделей)
   environment:
     # Максимальная длина контекста (токенов) - уменьшено для ускорения
     - OLLAMA_CONTEXT_LENGTH=4096
@@ -106,12 +113,17 @@ services:
   # --------------------------------------------------------------------------
   # FLOWISE - Визуальный конструктор AI агентов
   # --------------------------------------------------------------------------
+  # Flowise - это инструмент для создания AI агентов через визуальный интерфейс
+  # Позволяет строить сложные цепочки обработки с использованием LLM моделей,
+  # векторных баз данных, инструментов и многого другого без написания кода
   flowise:
     image: flowiseai/flowise
     restart: unless-stopped
     container_name: flowise
     ports:
-      - "3001:3001"            # Веб-интерфейс Flowise
+      # Веб-интерфейс Flowise доступен на порту 3001
+      # Доступен с других устройств в локальной сети
+      - "3001:3001"
     environment:
         - PORT=3001            # Порт внутри контейнера
         # Учетные данные для доступа (из .env файла)
@@ -129,15 +141,31 @@ services:
   # --------------------------------------------------------------------------
   # OPEN WEBUI - Красивый веб-интерфейс для чата с AI
   # --------------------------------------------------------------------------
+  # Open WebUI - это современный интерфейс для общения с AI моделями
+  # Поддерживает локальные модели через Ollama и облачные через различные API
+  # Имеет красивый дизайн, историю чатов, поддержку файлов и многое другое
   open-webui:
     image: ghcr.io/open-webui/open-webui:main
     restart: unless-stopped
     container_name: open-webui
     ports:
-      - "8080:8080"            # Веб-интерфейс Open WebUI
+      # Веб-интерфейс Open WebUI доступен на порту 8080
+      # Доступен с других устройств в локальной сети
+      - "8080:8080"
     environment:
       # URL локального Ollama для использования локальных моделей
+      # КРИТИЧЕСКИ ВАЖНО: Используем имя сервиса из docker-compose
       - OLLAMA_BASE_URL=http://ollama:11434
+      # Альтернативный формат для Open WebUI (если первый не работает)
+      - OLLAMA_HOST=http://ollama:11434
+      # OpenAI-совместимый прокси к n8n (даёт модель n8n-rag-agent)
+      # Формат: URL через запятую для множественных провайдеров
+      # Open WebUI автоматически обнаружит модель через /v1/models эндпоинт
+      - OPENAI_API_BASE_URLS=http://n8n-proxy:3002/v1
+      - OPENAI_API_KEYS=dummy-n8n
+      # Альтернативный формат (если первый не работает)
+      - OPENAI_API_BASE_URL=http://n8n-proxy:3002/v1
+      - OPENAI_API_KEY=dummy-n8n
       # OpenRouter API ключ - для использования бесплатных облачных моделей
       # Получите на https://openrouter.ai/keys
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
@@ -145,7 +173,7 @@ services:
       # Получите на https://ollama.com/cloud
       - OLLAMA_CLOUD_API_KEY=${OLLAMA_CLOUD_API_KEY:-}
       # Другие провайдеры (опционально)
-      - OPENAI_API_KEY=${OPENAI_API_KEY:-}              # OpenAI GPT-4, GPT-3.5
+      - OPENAI_API_KEY=dummy-n8n              # OpenAI GPT-4, GPT-3.5 или n8n proxy
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}        # Anthropic Claude
       - GOOGLE_GENERATIVE_AI_API_KEY=${GOOGLE_GENERATIVE_AI_API_KEY:-}  # Google Gemini
       # Интеграция с n8n - позволяет использовать workflows из n8n
@@ -176,7 +204,10 @@ services:
     ports:
       - "3002:3002"            # Прокси-сервис для интеграции
     environment:
-      - N8N_WEBHOOK_URL=http://n8n:5678/webhook/chat/e104e40e-6134-4825-a6f0-8a646d882662
+      # URL webhook для n8n workflow - автоматически перенаправляет запросы от Open WebUI
+      # Этот webhook подключен к RAG AI Agent workflow в n8n
+      - N8N_WEBHOOK_URL=http://n8n:5678/webhook/bf4dd093-bb02-472c-9454-7ab9af97bd1d
+      # Папка для общих файлов - сюда загружаются документы для обработки n8n workflow
       - SHARED_FOLDER=/data/shared
     volumes:
       # Доступ к shared папке для загрузки файлов
@@ -209,12 +240,17 @@ services:
   # --------------------------------------------------------------------------
   # N8N - Основной сервис автоматизации и AI workflows
   # --------------------------------------------------------------------------
+  # n8n - это платформа для создания автоматизированных workflows
+  # Позволяет создавать сложные цепочки действий с интеграцией AI, баз данных,
+  # веб-сервисов и многого другого через визуальный интерфейс
   n8n:
-    <<: *service-n8n          # Используем шаблон n8n
+    <<: *service-n8n          # Используем шаблон n8n (настройки выше)
     container_name: n8n
     restart: unless-stopped   # Автоматически перезапускать при перезапуске Docker
     ports:
-      - "5678:5678"            # Веб-интерфейс n8n
+      # Веб-интерфейс n8n доступен на порту 5678
+      # Доступен с других устройств в локальной сети (0.0.0.0 по умолчанию)
+      - "5678:5678"
     volumes:
       # Основное хранилище n8n (workflows, executions, settings)
       - n8n_storage:/home/node/.n8n
@@ -233,14 +269,18 @@ services:
   # --------------------------------------------------------------------------
   # QDRANT - Векторная база данных для семантического поиска
   # --------------------------------------------------------------------------
-  # Используется для RAG (Retrieval Augmented Generation) - поиск по документам
+  # Qdrant используется для RAG (Retrieval Augmented Generation) - поиск по документам
+  # Хранит документы в виде векторов (эмбеддингов), что позволяет находить
+  # семантически похожие документы даже если слова не совпадают
   qdrant:
     image: qdrant/qdrant
     container_name: qdrant
     restart: unless-stopped
     ports:
-      - "6333:6333"           # HTTP API для работы с векторами
-      - "6334:6334"            # gRPC API (более быстрый протокол)
+      # HTTP API для работы с векторами - стандартный REST интерфейс
+      - "6333:6333"
+      # gRPC API - более быстрый протокол для высоконагруженных приложений
+      - "6334:6334"
     volumes:
       # Сохранение векторных индексов
       - qdrant_storage:/qdrant/storage
@@ -248,18 +288,26 @@ services:
   # --------------------------------------------------------------------------
   # NEO4J - Графовая база данных
   # --------------------------------------------------------------------------
-  # Используется для хранения связей между сущностями (знания, отношения)
+  # Neo4j используется для хранения связей между сущностями (знания, отношения)
+  # Идеально подходит для построения графов знаний, где важны связи между данными
+  # Например, связи между людьми, документами, понятиями и т.д.
   neo4j:
     image: neo4j:latest
     container_name: neo4j
     volumes:
-        - ./neo4j/logs:/logs      # Логи Neo4j
-        - ./neo4j/config:/config  # Конфигурация
-        - ./neo4j/data:/data      # Данные графа
-        - ./neo4j/plugins:/plugins # Плагины
+        # Логи Neo4j для отладки
+        - ./neo4j/logs:/logs
+        # Конфигурационные файлы
+        - ./neo4j/config:/config
+        # Данные графа - все узлы и связи
+        - ./neo4j/data:/data
+        # Плагины для расширения функциональности
+        - ./neo4j/plugins:/plugins
     ports:
-      - "7474:7474"              # Веб-интерфейс Neo4j Browser
-      - "7687:7687"               # Bolt протокол для подключения
+      # Веб-интерфейс Neo4j Browser для визуализации и запросов
+      - "7474:7474"
+      # Bolt протокол - быстрый бинарный протокол для подключения приложений
+      - "7687:7687"
     environment:
         # Формат: username/password
         - NEO4J_AUTH=${NEO4J_AUTH:-neo4j/your_password}
@@ -285,8 +333,8 @@ services:
         condition: service_healthy
     # Переменные окружения (общие для worker и web)
     environment: &langfuse-worker-env
-      # Подключение к PostgreSQL (база данных для метаданных)
-      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/postgres
+      # Подключение к отдельной БД Langfuse (разделяем с n8n разные базы)
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/langfuse
       # Соль для хеширования (из .env)
       SALT: ${LANGFUSE_SALT}
       # Ключ шифрования (из .env)
@@ -343,17 +391,23 @@ services:
   # --------------------------------------------------------------------------
   # LANGFUSE WEB - Веб-интерфейс для аналитики AI
   # --------------------------------------------------------------------------
+  # Langfuse - это инструмент для мониторинга и аналитики использования AI
+  # Позволяет отслеживать запросы к моделям, анализировать качество ответов,
+  # оптимизировать промпты и управлять версиями моделей
   langfuse-web:
     image: langfuse/langfuse:3
     container_name: langfuse-web
     restart: unless-stopped
     depends_on: *langfuse-depends-on  # Те же зависимости, что и worker
     ports:
-      - "3000:3000"            # Веб-интерфейс Langfuse
+      # Веб-интерфейс Langfuse доступен на порту 3003
+      # Порт изменен с 3000 на 3003 из-за конфликта с Grafana в Data_Base_AI
+      # Внутри контейнера приложение слушает на порту 3000
+      - "3003:3000"
     environment:
       <<: *langfuse-worker-env # Наследуем все переменные от worker
-      # URL для аутентификации NextAuth
-      NEXTAUTH_URL: http://localhost:3000
+      # URL для аутентификации NextAuth (внутренний порт остается 3000, внешний 3003)
+      NEXTAUTH_URL: ${NEXTAUTH_URL:-http://localhost:3003}
       # Секрет для NextAuth (из .env)
       NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
       # Настройки инициализации (опционально, для первого пользователя)
@@ -423,20 +477,26 @@ services:
   # --------------------------------------------------------------------------
   # POSTGRESQL - Основная реляционная база данных
   # --------------------------------------------------------------------------
-  # Используется n8n, Langfuse и для RAG workflows (с расширением pgvector)
+  # PostgreSQL используется n8n для хранения workflows и credentials,
+  # Langfuse для метаданных аналитики, и для RAG workflows с расширением pgvector
+  # pgvector позволяет хранить векторы прямо в PostgreSQL для векторного поиска
   postgres:
     # Образ с поддержкой pgvector для векторного поиска
+    # pg17 означает PostgreSQL версии 17
     image: pgvector/pgvector:pg17
     container_name: postgres
     restart: unless-stopped
     healthcheck:
-      # Проверка готовности через pg_isready
+      # Проверка готовности через pg_isready - стандартная утилита PostgreSQL
+      # Docker будет ждать готовности БД перед запуском зависимых сервисов
       test: ["CMD-SHELL", "pg_isready -U postgres"]
-      interval: 3s
-      timeout: 3s
-      retries: 10
+      interval: 3s      # Проверять каждые 3 секунды
+      timeout: 3s       # Таймаут проверки
+      retries: 10       # Количество попыток
     ports:
-      - "5432:5432"            # PostgreSQL порт
+      # PostgreSQL порт для подключения с хоста и других устройств
+      # Используется для прямого подключения к БД (например, через DBeaver)
+      - "5432:5432"
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}  # Из .env
@@ -480,13 +540,17 @@ services:
   # --------------------------------------------------------------------------
   # SEARXNG - Приватная поисковая система
   # --------------------------------------------------------------------------
-  # Мета-поисковик, который не отслеживает пользователей
+  # SearXNG - это мета-поисковик, который не отслеживает пользователей
+  # Агрегирует результаты из разных поисковых систем (Google, Bing, DuckDuckGo и др.)
+  # но не передает ваши данные им напрямую, обеспечивая приватность
   searxng:
     container_name: searxng
     image: docker.io/searxng/searxng:latest
     restart: unless-stopped
     ports:
-      - "8081:8080"            # Веб-интерфейс SearXNG
+      # Веб-интерфейс SearXNG доступен на порту 8081
+      # Внутри контейнера приложение слушает на порту 8080
+      - "8081:8080"
     volumes:
       - ./searxng:/etc/searxng:rw  # Конфигурация
     environment:

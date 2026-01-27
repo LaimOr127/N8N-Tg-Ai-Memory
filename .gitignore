@@ -109,6 +109,9 @@ dummy
 tmp/
 temp/
 *.cache
+# Временные файлы редакторов (с # в названии)
+*#L*
+*#l*
 
 # ----------------------------------------------------------------------------
 # Операционная система
@@ -184,6 +187,8 @@ docker-compose.override.private.yml
 docker-compose.override.local.yml
 *.pid
 *.sock
+# Временные файлы docker-compose (с # в названии)
+docker-compose.yml#*
 # Исключаем приватные override файлы, но оставляем публичные примеры
 !docker-compose.override.public*.yml
 
