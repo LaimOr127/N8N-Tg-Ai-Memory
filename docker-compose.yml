@@ -1,355 +1,237 @@
-# ============================================================================
-# Docker Compose конфигурация для локального AI стека
-# ============================================================================
-# Этот файл определяет все сервисы для работы с AI моделями, автоматизацией
-# и аналитикой. Включает n8n, Ollama, Open WebUI, Langfuse и другие инструменты.
-# ============================================================================
+include:
+  - ./supabase/docker/docker-compose.yml
 
-# ----------------------------------------------------------------------------
-# VOLUMES - Постоянное хранилище данных
-# ----------------------------------------------------------------------------
-# Volumes сохраняют данные между перезапусками контейнеров
-# Все данные хранятся в Docker volumes и не удаляются при остановке
 volumes:
-  n8n_storage:              # Хранилище для n8n: workflows, credentials, executions
-  ollama_storage:           # Хранилище для моделей Ollama (модели занимают много места)
-  qdrant_storage:           # Векторная база данных Qdrant для семантического поиска
-  open-webui:               # Данные Open WebUI: чаты, настройки, пользователи
-  flowise:                  # Данные Flowise: workflows и настройки
-  valkey-data:              # Данные Redis/Valkey для кеширования и очередей
-  langfuse_postgres_data:   # База данных PostgreSQL для Langfuse (аналитика AI)
-  langfuse_clickhouse_data: # ClickHouse для хранения событий Langfuse
-  langfuse_clickhouse_logs: # Логи ClickHouse
-  langfuse_minio_data:      # MinIO (S3-совместимое хранилище) для файлов Langfuse
+  n8n_storage:
+  ollama_storage:
+  qdrant_storage:
+  open-webui:
+  flowise:
+  caddy-data:
+  caddy-config:
+  valkey-data:
+  langfuse_postgres_data:
+  langfuse_clickhouse_data:
+  langfuse_clickhouse_logs:
+  langfuse_minio_data:
 
-# ----------------------------------------------------------------------------
-# ШАБЛОН ДЛЯ N8N - Переиспользуемая конфигурация
-# ----------------------------------------------------------------------------
-# x-n8n - это YAML anchor, который можно переиспользовать для разных сервисов n8n
 x-n8n: &service-n8n
-  image: n8nio/n8n:latest    # Последняя версия n8n (платформа автоматизации)
+  image: n8nio/n8n:latest
   environment:
-    # Тип базы данных - используем PostgreSQL для надежности
     - DB_TYPE=postgresdb
-    # Хост базы данных - имя сервиса postgres из этого docker-compose
-    - DB_POSTGRESDB_HOST=postgres
-    # Пользователь PostgreSQL
+    - DB_POSTGRESDB_HOST=db
     - DB_POSTGRESDB_USER=postgres
-    # Пароль из переменной окружения .env файла
     - DB_POSTGRESDB_PASSWORD=${POSTGRES_PASSWORD}
-    # Имя базы данных
     - DB_POSTGRESDB_DATABASE=postgres
-    # Отключить диагностику (не отправлять данные в n8n)
     - N8N_DIAGNOSTICS_ENABLED=false
-    # Отключить персонализацию
     - N8N_PERSONALIZATION_ENABLED=false
-    # Ключ шифрования для credentials (из .env файла)
     - N8N_ENCRYPTION_KEY
-    # JWT секрет для управления пользователями (из .env файла)
     - N8N_USER_MANAGEMENT_JWT_SECRET
-    # Автоматически исправлять права доступа к файлам настроек
-    - N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS=true
-    # Разрешить Local File Trigger (по умолчанию он исключён)
-    - NODES_EXCLUDE=[]
-    # Разрешить доступ к файлам в /data/shared для RAG workflows (разделитель - точка с запятой)
-    - N8N_RESTRICT_FILE_ACCESS_TO=/home/node/.n8n-files;/data/shared
-    # URL для webhooks - используется для вызова workflows извне
     - WEBHOOK_URL=${N8N_HOSTNAME:+https://}${N8N_HOSTNAME:-http://localhost:5678}
 
-# ----------------------------------------------------------------------------
-# ШАБЛОН ДЛЯ OLLAMA - Локальные LLM модели
-# ----------------------------------------------------------------------------
 x-ollama: &service-ollama
-  image: ollama/ollama:latest  # Образ Ollama для запуска локальных моделей
-  # Уникальное имя контейнера, чтобы не конфликтовать с другими проектами
-  container_name: ollama-local-n8n
-  # Явный DNS-алиас внутри сети проекта, чтобы все сервисы могли обращаться как "ollama"
-  networks:
-    default:
-      aliases:
-        - ollama
-  restart: unless-stopped       # Автоматически перезапускать при сбое
-  ports:
-    # Внешний порт 11436, чтобы не конфликтовать с другими Ollama на хосте
-    - "11436:11434"             # Порт API Ollama (для загрузки и использования моделей)
+  image: ollama/ollama:latest
+  container_name: ollama
+  restart: unless-stopped
+  expose:
+    - 11434/tcp
   environment:
-    # Максимальная длина контекста (токенов) - уменьшено для ускорения
-    - OLLAMA_CONTEXT_LENGTH=4096
-    # Включить Flash Attention для ускорения (требует GPU)
+    - OLLAMA_CONTEXT_LENGTH=8192
     - OLLAMA_FLASH_ATTENTION=1
-    # Тип кеша для ускорения: q8_0 = квантизация 8 бит (меньше памяти, быстрее)
     - OLLAMA_KV_CACHE_TYPE=q8_0
-    # Максимум одновременно загруженных моделей (экономия памяти)
     - OLLAMA_MAX_LOADED_MODELS=2
-    # Ограничение количества потоков для CPU (улучшает стабильность)
-    - OLLAMA_NUM_THREAD=4    
   volumes:
-    # Хранилище моделей - сохраняется между перезапусками
     - ollama_storage:/root/.ollama
+  logging:
+    driver: "json-file"
+    options:
+      max-size: "10m"
+      max-file: "3"
 
-# ----------------------------------------------------------------------------
-# ШАБЛОН ДЛЯ ИНИЦИАЛИЗАЦИИ OLLAMA - Загрузка моделей при старте
-# ----------------------------------------------------------------------------
-# Этот контейнер запускается один раз для загрузки базовых моделей
 x-init-ollama: &init-ollama
   image: ollama/ollama:latest
   container_name: ollama-pull-llama
   volumes:
-    # Используем то же хранилище, что и основной ollama
     - ollama_storage:/root/.ollama
-  entrypoint: /bin/sh          # Запускаем shell для выполнения команд
+  entrypoint: /bin/sh
   command:
     - "-c"
-    # Команда: ждем 3 секунды (пока ollama запустится), затем загружаем модели
-    # qwen2.5:7b-instruct-q4_K_M - основная модель для чата (4.7GB)
-    # nomic-embed-text - модель для создания эмбеддингов (274MB)
     - "sleep 3; OLLAMA_HOST=ollama:11434 ollama pull qwen2.5:7b-instruct-q4_K_M; OLLAMA_HOST=ollama:11434 ollama pull nomic-embed-text"
-
-# ============================================================================
-# СЕРВИСЫ - Определение всех контейнеров
-# ============================================================================
+  logging:
+    driver: "json-file"
+    options:
+      max-size: "1m"
+      max-file: "1"
 
 services:
-  # --------------------------------------------------------------------------
-  # FLOWISE - Визуальный конструктор AI агентов
-  # --------------------------------------------------------------------------
-  # Flowise - это инструмент для создания AI агентов через визуальный интерфейс
-  # Позволяет строить сложные цепочки обработки с использованием LLM моделей,
-  # векторных баз данных, инструментов и многого другого без написания кода
   flowise:
     image: flowiseai/flowise
     restart: unless-stopped
     container_name: flowise
-    ports:
-      # Веб-интерфейс Flowise доступен на порту 3001
-      # Доступен с других устройств в локальной сети
-      - "3001:3001"
+    expose:
+      - 3001/tcp
     environment:
-        - PORT=3001            # Порт внутри контейнера
-        # Учетные данные для доступа (из .env файла)
+        - PORT=3001
         - FLOWISE_USERNAME=${FLOWISE_USERNAME}
-        - FLOWISE_PASSWORD=${FLOWISE_PASSWORD}  
+        - FLOWISE_PASSWORD=${FLOWISE_PASSWORD}
     extra_hosts:
-      # Позволяет обращаться к хосту из контейнера (для интеграций)
-      - "host.docker.internal:host-gateway"        
+      - "host.docker.internal:host-gateway"
     volumes:
-        # Сохранение workflows и настроек
-        - flowise:/root/.flowise
-    # Ждем 3 секунды перед запуском (чтобы зависимости успели стартовать)
+        - ~/.flowise:/root/.flowise
     entrypoint: /bin/sh -c "sleep 3; flowise start"
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 
-  # --------------------------------------------------------------------------
-  # OPEN WEBUI - Красивый веб-интерфейс для чата с AI
-  # --------------------------------------------------------------------------
-  # Open WebUI - это современный интерфейс для общения с AI моделями
-  # Поддерживает локальные модели через Ollama и облачные через различные API
-  # Имеет красивый дизайн, историю чатов, поддержку файлов и многое другое
   open-webui:
     image: ghcr.io/open-webui/open-webui:main
     restart: unless-stopped
     container_name: open-webui
-    ports:
-      # Веб-интерфейс Open WebUI доступен на порту 8080
-      # Доступен с других устройств в локальной сети
-      - "8080:8080"
-    environment:
-      # URL локального Ollama для использования локальных моделей
-      # КРИТИЧЕСКИ ВАЖНО: Используем имя сервиса из docker-compose
-      - OLLAMA_BASE_URL=http://ollama:11434
-      # Альтернативный формат для Open WebUI (если первый не работает)
-      - OLLAMA_HOST=http://ollama:11434
-      # OpenAI-совместимый прокси к n8n (даёт модель n8n-rag-agent)
-      # Формат: URL через запятую для множественных провайдеров
-      # Open WebUI автоматически обнаружит модель через /v1/models эндпоинт
-      - OPENAI_API_BASE_URLS=http://n8n-proxy:3002/v1
-      - OPENAI_API_KEYS=dummy-n8n
-      # Альтернативный формат (если первый не работает)
-      - OPENAI_API_BASE_URL=http://n8n-proxy:3002/v1
-      - OPENAI_API_KEY=dummy-n8n
-      # OpenRouter API ключ - для использования бесплатных облачных моделей
-      # Получите на https://openrouter.ai/keys
-      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
-      # Ollama Cloud API ключ - для облачных моделей Ollama (gpt-oss:120b-cloud)
-      # Получите на https://ollama.com/cloud
-      - OLLAMA_CLOUD_API_KEY=${OLLAMA_CLOUD_API_KEY:-}
-      # Другие провайдеры (опционально)
-      - OPENAI_API_KEY=dummy-n8n              # OpenAI GPT-4, GPT-3.5 или n8n proxy
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}        # Anthropic Claude
-      - GOOGLE_GENERATIVE_AI_API_KEY=${GOOGLE_GENERATIVE_AI_API_KEY:-}  # Google Gemini
-      # Интеграция с n8n - позволяет использовать workflows из n8n
-      - N8N_API_URL=http://n8n:5678
-      - N8N_WEBHOOK_URL=http://n8n:5678
-      - ENABLE_N8N_INTEGRATION=true
-      # Включить поддержку n8n chat triggers
-      - N8N_CHAT_TRIGGER_ENABLED=true
-      # URL прокси-сервиса для интеграции с n8n (OpenAI-совместимый API)
-      - N8N_PROXY_URL=http://n8n-proxy:3002
+    expose:
+      - 8080/tcp
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
-      # Сохранение чатов, настроек и пользователей
       - open-webui:/app/backend/data
-      # Доступ к shared папке для загрузки файлов в n8n workflows
-      - ./shared:/data/shared
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 
-  # --------------------------------------------------------------------------
-  # N8N PROXY - Прокси-сервис для интеграции Open WebUI с n8n
-  # --------------------------------------------------------------------------
-  n8n-proxy:
-    build:
-      context: ./n8n-proxy
-      dockerfile: Dockerfile
-    container_name: n8n-proxy
-    restart: unless-stopped
-    ports:
-      - "3002:3002"            # Прокси-сервис для интеграции
-    environment:
-      # URL webhook для n8n workflow - автоматически перенаправляет запросы от Open WebUI
-      # Этот webhook подключен к RAG AI Agent workflow в n8n
-      - N8N_WEBHOOK_URL=http://n8n:5678/webhook/bf4dd093-bb02-472c-9454-7ab9af97bd1d
-      # Папка для общих файлов - сюда загружаются документы для обработки n8n workflow
-      - SHARED_FOLDER=/data/shared
-    volumes:
-      # Доступ к shared папке для загрузки файлов
-      - ./shared:/data/shared
-      # HTML интерфейс
-      - ./n8n-webui-interface.html:/app/public/index.html:ro
-    depends_on:
-      - n8n
-
-  # --------------------------------------------------------------------------
-  # N8N-IMPORT - Импорт workflows и credentials при первом запуске
-  # --------------------------------------------------------------------------
-  # Этот контейнер запускается один раз для импорта сохраненных workflows
   n8n-import:
-    <<: *service-n8n          # Используем шаблон n8n
+    <<: *service-n8n
     container_name: n8n-import
     entrypoint: /bin/sh
     command:
       - "-c"
-      # Импортируем credentials и workflows из папки backup
       - "n8n import:credentials --separate --input=/backup/credentials && n8n import:workflow --separate --input=/backup/workflows"
     volumes:
-      # Монтируем папку с бэкапами
       - ./n8n/backup:/backup
-    depends_on:
-      # Ждем, пока PostgreSQL будет готов
-      postgres:
-        condition: service_healthy  
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "1m"
+        max-file: "1"
 
-  # --------------------------------------------------------------------------
-  # N8N - Основной сервис автоматизации и AI workflows
-  # --------------------------------------------------------------------------
-  # n8n - это платформа для создания автоматизированных workflows
-  # Позволяет создавать сложные цепочки действий с интеграцией AI, баз данных,
-  # веб-сервисов и многого другого через визуальный интерфейс
   n8n:
-    <<: *service-n8n          # Используем шаблон n8n (настройки выше)
+    <<: *service-n8n
     container_name: n8n
-    restart: unless-stopped   # Автоматически перезапускать при перезапуске Docker
-    ports:
-      # Веб-интерфейс n8n доступен на порту 5678
-      # Доступен с других устройств в локальной сети (0.0.0.0 по умолчанию)
-      - "5678:5678"
+    restart: unless-stopped
+    expose:
+      - 5678/tcp
     volumes:
-      # Основное хранилище n8n (workflows, executions, settings)
       - n8n_storage:/home/node/.n8n
-      # Папка с бэкапами для экспорта/импорта
       - ./n8n/backup:/backup
-      # Папка для общих файлов (документы для RAG workflows)
       - ./shared:/data/shared
     depends_on:
-      # И PostgreSQL должен быть готов
-      postgres:
-        condition: service_healthy
-      # Импорт отключен временно (можно включить обратно после исправления)
-      # n8n-import:
-      #   condition: service_completed_successfully
+      n8n-import:
+        condition: service_completed_successfully
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "3"
 
-  # --------------------------------------------------------------------------
-  # QDRANT - Векторная база данных для семантического поиска
-  # --------------------------------------------------------------------------
-  # Qdrant используется для RAG (Retrieval Augmented Generation) - поиск по документам
-  # Хранит документы в виде векторов (эмбеддингов), что позволяет находить
-  # семантически похожие документы даже если слова не совпадают
   qdrant:
     image: qdrant/qdrant
     container_name: qdrant
     restart: unless-stopped
-    ports:
-      # HTTP API для работы с векторами - стандартный REST интерфейс
-      - "6333:6333"
-      # gRPC API - более быстрый протокол для высоконагруженных приложений
-      - "6334:6334"
+    expose:
+      - 6333/tcp
+      - 6334/tcp
     volumes:
-      # Сохранение векторных индексов
       - qdrant_storage:/qdrant/storage
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 
-  # --------------------------------------------------------------------------
-  # NEO4J - Графовая база данных
-  # --------------------------------------------------------------------------
-  # Neo4j используется для хранения связей между сущностями (знания, отношения)
-  # Идеально подходит для построения графов знаний, где важны связи между данными
-  # Например, связи между людьми, документами, понятиями и т.д.
   neo4j:
     image: neo4j:latest
-    container_name: neo4j
     volumes:
-        # Логи Neo4j для отладки
         - ./neo4j/logs:/logs
-        # Конфигурационные файлы
         - ./neo4j/config:/config
-        # Данные графа - все узлы и связи
         - ./neo4j/data:/data
-        # Плагины для расширения функциональности
         - ./neo4j/plugins:/plugins
-    ports:
-      # Веб-интерфейс Neo4j Browser для визуализации и запросов
-      - "7474:7474"
-      # Bolt протокол - быстрый бинарный протокол для подключения приложений
-      - "7687:7687"
+    expose:
+      - 7473/tcp
+      - 7474/tcp
+      - 7687/tcp
     environment:
-        # Формат: username/password
-        - NEO4J_AUTH=${NEO4J_AUTH:-neo4j/your_password}
-    restart: always      
+        - NEO4J_AUTH=${NEO4J_AUTH:-"neo4j/your_password"}
+    restart: always
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 
-  # --------------------------------------------------------------------------
-  # LANGFUSE WORKER - Фоновый процесс для обработки событий
-  # --------------------------------------------------------------------------
-  # Обрабатывает события AI (запросы, ответы) для аналитики
+  caddy:
+    container_name: caddy
+    image: docker.io/library/caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - 80:80/tcp
+      - 443:443/tcp
+    expose:
+      - 2019/tcp
+      - 443/tcp
+      - 443/udp
+      - 80/tcp
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy-addon:/etc/caddy/addons:ro
+      - caddy-data:/data:rw
+      - caddy-config:/config:rw
+    environment:
+      - N8N_HOSTNAME=${N8N_HOSTNAME:-":8001"}
+      - WEBUI_HOSTNAME=${WEBUI_HOSTNAME:-":8002"}
+      - FLOWISE_HOSTNAME=${FLOWISE_HOSTNAME:-":8003"}
+      - OLLAMA_HOSTNAME=${OLLAMA_HOSTNAME:-":8004"}
+      - SUPABASE_HOSTNAME=${SUPABASE_HOSTNAME:-":8005"}
+      - SEARXNG_HOSTNAME=${SEARXNG_HOSTNAME:-":8006"}
+      - LANGFUSE_HOSTNAME=${LANGFUSE_HOSTNAME:-":8007"}
+      - NEO4J_HOSTNAME=${NEO4J_HOSTNAME:-":8008"}
+      - LETSENCRYPT_EMAIL=${LETSENCRYPT_EMAIL:-internal}
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "1m"
+        max-file: "1"
+
   langfuse-worker:
     image: langfuse/langfuse-worker:3
-    container_name: langfuse-worker
     restart: always
-    # Зависимости - ждем готовности всех сервисов
     depends_on: &langfuse-depends-on
       postgres:
-        condition: service_healthy    
+        condition: service_healthy
       minio:
         condition: service_healthy
       redis:
         condition: service_healthy
       clickhouse:
         condition: service_healthy
-    # Переменные окружения (общие для worker и web)
+    expose:
+     - 3030/tcp
     environment: &langfuse-worker-env
-      # Подключение к отдельной БД Langfuse (разделяем с n8n разные базы)
-      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/langfuse
-      # Соль для хеширования (из .env)
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/postgres
       SALT: ${LANGFUSE_SALT}
-      # Ключ шифрования (из .env)
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
-      # Включить телеметрию (можно отключить)
       TELEMETRY_ENABLED: ${TELEMETRY_ENABLED:-true}
-      # Экспериментальные функции
       LANGFUSE_ENABLE_EXPERIMENTAL_FEATURES: ${LANGFUSE_ENABLE_EXPERIMENTAL_FEATURES:-true}
-      # ClickHouse для хранения событий (быстрая аналитика)
       CLICKHOUSE_MIGRATION_URL: ${CLICKHOUSE_MIGRATION_URL:-clickhouse://clickhouse:9000}
       CLICKHOUSE_URL: ${CLICKHOUSE_URL:-http://clickhouse:8123}
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-clickhouse}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
       CLICKHOUSE_CLUSTER_ENABLED: ${CLICKHOUSE_CLUSTER_ENABLED:-false}
-      # MinIO (S3) для хранения файлов и событий
       LANGFUSE_S3_EVENT_UPLOAD_BUCKET: ${LANGFUSE_S3_EVENT_UPLOAD_BUCKET:-langfuse}
       LANGFUSE_S3_EVENT_UPLOAD_REGION: ${LANGFUSE_S3_EVENT_UPLOAD_REGION:-auto}
       LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: ${LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID:-minio}
@@ -357,7 +239,6 @@ services:
       LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: ${LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT:-http://minio:9000}
       LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: ${LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE:-true}
       LANGFUSE_S3_EVENT_UPLOAD_PREFIX: ${LANGFUSE_S3_EVENT_UPLOAD_PREFIX:-events/}
-      # Настройки для медиа файлов
       LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: ${LANGFUSE_S3_MEDIA_UPLOAD_BUCKET:-langfuse}
       LANGFUSE_S3_MEDIA_UPLOAD_REGION: ${LANGFUSE_S3_MEDIA_UPLOAD_REGION:-auto}
       LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: ${LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID:-minio}
@@ -365,7 +246,6 @@ services:
       LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: ${LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT:-http://localhost:9090}
       LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: ${LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE:-true}
       LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: ${LANGFUSE_S3_MEDIA_UPLOAD_PREFIX:-media/}
-      # Настройки экспорта данных
       LANGFUSE_S3_BATCH_EXPORT_ENABLED: ${LANGFUSE_S3_BATCH_EXPORT_ENABLED:-false}
       LANGFUSE_S3_BATCH_EXPORT_BUCKET: ${LANGFUSE_S3_BATCH_EXPORT_BUCKET:-langfuse}
       LANGFUSE_S3_BATCH_EXPORT_PREFIX: ${LANGFUSE_S3_BATCH_EXPORT_PREFIX:-exports/}
@@ -375,42 +255,31 @@ services:
       LANGFUSE_S3_BATCH_EXPORT_ACCESS_KEY_ID: ${LANGFUSE_S3_BATCH_EXPORT_ACCESS_KEY_ID:-minio}
       LANGFUSE_S3_BATCH_EXPORT_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD}
       LANGFUSE_S3_BATCH_EXPORT_FORCE_PATH_STYLE: ${LANGFUSE_S3_BATCH_EXPORT_FORCE_PATH_STYLE:-true}
-      # Настройки очереди обработки
       LANGFUSE_INGESTION_QUEUE_DELAY_MS: ${LANGFUSE_INGESTION_QUEUE_DELAY_MS:-}
       LANGFUSE_INGESTION_CLICKHOUSE_WRITE_INTERVAL_MS: ${LANGFUSE_INGESTION_CLICKHOUSE_WRITE_INTERVAL_MS:-}
-      # Redis для очередей и кеширования
       REDIS_HOST: ${REDIS_HOST:-redis}
       REDIS_PORT: ${REDIS_PORT:-6379}
       REDIS_AUTH: ${REDIS_AUTH:-LOCALONLYREDIS}
-      # TLS для Redis (отключено по умолчанию)
       REDIS_TLS_ENABLED: ${REDIS_TLS_ENABLED:-false}
       REDIS_TLS_CA: ${REDIS_TLS_CA:-/certs/ca.crt}
       REDIS_TLS_CERT: ${REDIS_TLS_CERT:-/certs/redis.crt}
       REDIS_TLS_KEY: ${REDIS_TLS_KEY:-/certs/redis.key}
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "3"
 
-  # --------------------------------------------------------------------------
-  # LANGFUSE WEB - Веб-интерфейс для аналитики AI
-  # --------------------------------------------------------------------------
-  # Langfuse - это инструмент для мониторинга и аналитики использования AI
-  # Позволяет отслеживать запросы к моделям, анализировать качество ответов,
-  # оптимизировать промпты и управлять версиями моделей
   langfuse-web:
     image: langfuse/langfuse:3
-    container_name: langfuse-web
-    restart: unless-stopped
-    depends_on: *langfuse-depends-on  # Те же зависимости, что и worker
-    ports:
-      # Веб-интерфейс Langfuse доступен на порту 3003
-      # Порт изменен с 3000 на 3003 из-за конфликта с Grafana в Data_Base_AI
-      # Внутри контейнера приложение слушает на порту 3000
-      - "3003:3000"
+    restart: always
+    depends_on: *langfuse-depends-on
+    expose:
+      - 3000/tcp
     environment:
-      <<: *langfuse-worker-env # Наследуем все переменные от worker
-      # URL для аутентификации NextAuth (внутренний порт остается 3000, внешний 3003)
-      NEXTAUTH_URL: ${NEXTAUTH_URL:-http://localhost:3003}
-      # Секрет для NextAuth (из .env)
+      <<: *langfuse-worker-env
+      NEXTAUTH_URL: http://localhost:3002
       NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
-      # Настройки инициализации (опционально, для первого пользователя)
       LANGFUSE_INIT_ORG_ID: ${LANGFUSE_INIT_ORG_ID:-}
       LANGFUSE_INIT_ORG_NAME: ${LANGFUSE_INIT_ORG_NAME:-}
       LANGFUSE_INIT_PROJECT_ID: ${LANGFUSE_INIT_PROJECT_ID:-}
@@ -420,169 +289,141 @@ services:
       LANGFUSE_INIT_USER_EMAIL: ${LANGFUSE_INIT_USER_EMAIL:-}
       LANGFUSE_INIT_USER_NAME: ${LANGFUSE_INIT_USER_NAME:-}
       LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_INIT_USER_PASSWORD:-}
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 
-  # --------------------------------------------------------------------------
-  # CLICKHOUSE - Аналитическая база данных
-  # --------------------------------------------------------------------------
-  # Используется Langfuse для хранения больших объемов событий
   clickhouse:
     image: clickhouse/clickhouse-server
-    container_name: clickhouse
     restart: always
-    user: "101:101"            # Пользователь clickhouse (не root для безопасности)
-    ports:
-      - "8123:8123"            # HTTP интерфейс ClickHouse
+    user: "101:101"
+    expose:
+      - 8123/tcp
+      - 9000/tcp
+      - 9009/tcp
     environment:
       CLICKHOUSE_DB: default
       CLICKHOUSE_USER: clickhouse
-      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}  # Из .env
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
     volumes:
-      - langfuse_clickhouse_data:/var/lib/clickhouse      # Данные
-      - langfuse_clickhouse_logs:/var/log/clickhouse-server # Логи
+      - langfuse_clickhouse_data:/var/lib/clickhouse
+      - langfuse_clickhouse_logs:/var/log/clickhouse-server
     healthcheck:
-      # Проверка готовности через ping endpoint
       test: wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1
-      interval: 5s             # Проверять каждые 5 секунд
+      interval: 5s
       timeout: 5s
-      retries: 10              # 10 попыток
-      start_period: 1s         # Начать проверки через 1 секунду
+      retries: 10
+      start_period: 1s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "3"
 
-  # --------------------------------------------------------------------------
-  # MINIO - S3-совместимое хранилище объектов
-  # --------------------------------------------------------------------------
-  # Используется Langfuse для хранения файлов (медиа, экспорты)
   minio:
     image: minio/minio
-    container_name: minio
     restart: always
     entrypoint: sh
-    # Создаем bucket 'langfuse' перед запуском сервера
+    # create the 'langfuse' bucket before starting the service
     command: -c 'mkdir -p /data/langfuse && minio server --address ":9000" --console-address ":9001" /data'
-    ports:
-      - "9000:9000"            # S3 API
-      - "9001:9001"            # Веб-консоль MinIO
+    expose:
+      - 9000/tcp
+      - 9001/tcp
     environment:
       MINIO_ROOT_USER: minio
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}  # Из .env
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
     volumes:
       - langfuse_minio_data:/data
     healthcheck:
-      # Проверка готовности через mc (MinIO Client)
       test: ["CMD", "mc", "ready", "local"]
       interval: 1s
       timeout: 5s
       retries: 5
       start_period: 1s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 
-  # --------------------------------------------------------------------------
-  # POSTGRESQL - Основная реляционная база данных
-  # --------------------------------------------------------------------------
-  # PostgreSQL используется n8n для хранения workflows и credentials,
-  # Langfuse для метаданных аналитики, и для RAG workflows с расширением pgvector
-  # pgvector позволяет хранить векторы прямо в PostgreSQL для векторного поиска
   postgres:
-    # Образ с поддержкой pgvector для векторного поиска
-    # pg17 означает PostgreSQL версии 17
-    image: pgvector/pgvector:pg17
-    container_name: postgres
+    image: postgres:${POSTGRES_VERSION:-17}
     restart: unless-stopped
     healthcheck:
-      # Проверка готовности через pg_isready - стандартная утилита PostgreSQL
-      # Docker будет ждать готовности БД перед запуском зависимых сервисов
       test: ["CMD-SHELL", "pg_isready -U postgres"]
-      interval: 3s      # Проверять каждые 3 секунды
-      timeout: 3s       # Таймаут проверки
-      retries: 10       # Количество попыток
-    ports:
-      # PostgreSQL порт для подключения с хоста и других устройств
-      # Используется для прямого подключения к БД (например, через DBeaver)
-      - "5432:5432"
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    expose:
+      - 5432/tcp
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}  # Из .env
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: postgres
     volumes:
-      # Данные PostgreSQL (сохраняются между перезапусками)
-      - langfuse_postgres_data:/var/lib/postgresql/data              
+      - langfuse_postgres_data:/var/lib/postgresql/data
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "3"
 
-  # --------------------------------------------------------------------------
-  # REDIS (VALKEY) - Кеш и очереди
-  # --------------------------------------------------------------------------
-  # Используется Langfuse для очередей и кеширования
   redis:
     container_name: redis
-    # Valkey - форк Redis с открытым исходным кодом
     image: docker.io/valkey/valkey:8-alpine
-    # Настройки сохранения: каждые 30 секунд или после 1 изменения
     command: valkey-server --save 30 1 --loglevel warning
     restart: unless-stopped
-    ports:
-      - "6379:6379"            # Redis порт
+    expose:
+      - 6379/tcp
     volumes:
-      - valkey-data:/data      # Сохранение данных
+      - valkey-data:/data
     cap_drop:
-      - ALL                    # Убираем все привилегии (безопасность)
+      - ALL
     cap_add:
-      - SETGID                 # Минимальные привилегии для работы
+      - SETGID
       - SETUID
       - DAC_OVERRIDE
     logging:
       driver: "json-file"
       options:
-        max-size: "1m"         # Максимальный размер лога
-        max-file: "1"          # Количество файлов логов
+        max-size: "1m"
+        max-file: "1"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 3s
       timeout: 10s
-      retries: 10        
+      retries: 10
 
-  # --------------------------------------------------------------------------
-  # SEARXNG - Приватная поисковая система
-  # --------------------------------------------------------------------------
-  # SearXNG - это мета-поисковик, который не отслеживает пользователей
-  # Агрегирует результаты из разных поисковых систем (Google, Bing, DuckDuckGo и др.)
-  # но не передает ваши данные им напрямую, обеспечивая приватность
   searxng:
     container_name: searxng
     image: docker.io/searxng/searxng:latest
     restart: unless-stopped
-    ports:
-      # Веб-интерфейс SearXNG доступен на порту 8081
-      # Внутри контейнера приложение слушает на порту 8080
-      - "8081:8080"
+    expose:
+      - 8080/tcp
     volumes:
-      - ./searxng:/etc/searxng:rw  # Конфигурация
+      - ./searxng:/etc/searxng:rw
     environment:
       - SEARXNG_BASE_URL=https://${SEARXNG_HOSTNAME:-localhost}/
-      # Количество процессов для обработки запросов
       - UWSGI_WORKERS=${SEARXNG_UWSGI_WORKERS:-4}
-      # Потоков на процесс
       - UWSGI_THREADS=${SEARXNG_UWSGI_THREADS:-4}
     cap_drop:
-      - ALL                    # Безопасность: убираем все привилегии
+      - ALL
     cap_add:
-      - CHOWN                  # Минимальные привилегии
+      - CHOWN
       - SETGID
       - SETUID
     logging:
       driver: "json-file"
       options:
         max-size: "1m"
-        max-file: "1"      
+        max-file: "1"
 
-  # --------------------------------------------------------------------------
-  # OLLAMA CPU - Версия для процессора (без GPU)
-  # --------------------------------------------------------------------------
-  # Профиль "cpu" - запускается только если указан: docker-compose --profile cpu up
   ollama-cpu:
-    profiles: ["cpu"]          # Профиль активации
-    <<: *service-ollama        # Используем шаблон ollama
+    profiles: ["cpu"]
+    <<: *service-ollama
 
-  # --------------------------------------------------------------------------
-  # OLLAMA GPU NVIDIA - Версия для NVIDIA GPU
-  # --------------------------------------------------------------------------
-  # Профиль "gpu-nvidia" - запускается: docker-compose --profile gpu-nvidia up
   ollama-gpu:
     profiles: ["gpu-nvidia"]
     <<: *service-ollama
@@ -590,46 +431,33 @@ services:
       resources:
         reservations:
           devices:
-            - driver: nvidia   # Использовать драйвер NVIDIA
-              count: 1         # Одна GPU
-              capabilities: [gpu]  # Требования к GPU
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
 
-  # --------------------------------------------------------------------------
-  # OLLAMA GPU AMD - Версия для AMD GPU
-  # --------------------------------------------------------------------------
-  # Профиль "gpu-amd" - запускается: docker-compose --profile gpu-amd up
   ollama-gpu-amd:
     profiles: ["gpu-amd"]
     <<: *service-ollama
-    image: ollama/ollama:rocm  # Специальный образ с поддержкой ROCm (AMD)
+    image: ollama/ollama:rocm
     devices:
-      - "/dev/kfd"             # AMD Kernel Fusion Driver
-      - "/dev/dri"             # Direct Rendering Infrastructure
+      - "/dev/kfd"
+      - "/dev/dri"
 
-  # --------------------------------------------------------------------------
-  # OLLAMA PULL LLAMA CPU - Загрузка моделей для CPU версии
-  # --------------------------------------------------------------------------
   ollama-pull-llama-cpu:
     profiles: ["cpu"]
-    <<: *init-ollama           # Используем шаблон инициализации
+    <<: *init-ollama
     depends_on:
-      - ollama-cpu             # Ждем запуска ollama-cpu
+      - ollama-cpu
 
-  # --------------------------------------------------------------------------
-  # OLLAMA PULL LLAMA GPU - Загрузка моделей для NVIDIA GPU версии
-  # --------------------------------------------------------------------------
   ollama-pull-llama-gpu:
     profiles: ["gpu-nvidia"]
     <<: *init-ollama
     depends_on:
-      - ollama-gpu             # Ждем запуска ollama-gpu
+      - ollama-gpu
 
-  # --------------------------------------------------------------------------
-  # OLLAMA PULL LLAMA GPU AMD - Загрузка моделей для AMD GPU версии
-  # --------------------------------------------------------------------------
   ollama-pull-llama-gpu-amd:
     profiles: [gpu-amd]
     <<: *init-ollama
-    image: ollama/ollama:rocm  # ROCm образ для AMD
+    image: ollama/ollama:rocm
     depends_on:
      - ollama-gpu-amd
