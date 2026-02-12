@@ -525,8 +525,35 @@ Open WebUI может использовать workflows из n8n:
 | **SearXNG** | http://localhost:8081 | Приватная поисковая система | 8081 |
 | **PostgreSQL** | localhost:5432 | Основная база данных | 5432 |
 | **MinIO Console** | http://localhost:9001 | S3-совместимое хранилище | 9001 |
+| **Kodus AI API** | http://localhost:3331 | Kodus AI (опционально, профиль `kodus`) | 3331 |
+| **Kodus AI Webhooks** | http://localhost:3333 | Webhook сервис Kodus AI (опционально, профиль `kodus`) | 3333 |
 
 ---
+
+## 🧩 Интеграция Kodus AI (профиль `kodus`)
+
+Kodus AI добавлен как отдельный набор сервисов для тестирования и интеграции.
+
+**Запуск:**
+```powershell
+# Вместе с основным стеком (CPU)
+docker compose --profile cpu --profile kodus up -d
+
+# Или только Kodus AI
+docker compose --profile kodus up -d
+```
+
+**Проверка:**
+```powershell
+curl http://localhost:3331/health
+```
+
+**n8n-тест:**  
+В `n8n/backup/workflows` добавлен workflow `Kodus AI Health Check`. После импорта он доступен по webhook:
+`http://localhost:5678/webhook/kodus-health`
+
+**Caddy (опционально):**  
+Можно проксировать через Caddy, используя переменные `KODUS_HOSTNAME` и `KODUS_WEBHOOKS_HOSTNAME`.
 
 ## 🔐 Переменные окружения (.env файл)
 

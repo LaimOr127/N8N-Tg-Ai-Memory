@@ -14,6 +14,12 @@ volumes:
   langfuse_clickhouse_data:
   langfuse_clickhouse_logs:
   langfuse_minio_data:
+  kodus_postgres_data:
+  kodus_mongodb_data:
+  neo4j_data:
+  neo4j_logs:
+  neo4j_plugins:
+  searxng_data:
 
 x-n8n: &service-n8n
   image: n8nio/n8n:latest
@@ -23,6 +29,8 @@ x-n8n: &service-n8n
     - DB_POSTGRESDB_USER=postgres
     - DB_POSTGRESDB_PASSWORD=${POSTGRES_PASSWORD}
     - DB_POSTGRESDB_DATABASE=postgres
+    - N8N_FILES_ALLOWED_PATHS=/data/shared,/data/shared_rag2,/data/shared_graphrag
+    - N8N_RESTRICT_FILE_ACCESS_TO=/data/shared;/data/shared_rag2;/data/shared_graphrag
     - N8N_DIAGNOSTICS_ENABLED=false
     - N8N_PERSONALIZATION_ENABLED=false
     - N8N_ENCRYPTION_KEY
@@ -89,8 +97,16 @@ services:
     image: ghcr.io/open-webui/open-webui:main
     restart: unless-stopped
     container_name: open-webui
-    expose:
-      - 8080/tcp
+    ports:
+      - 3010:8080/tcp
+    environment:
+      - WEBUI_SECRET_KEY=34Plz+6ZAO9PatPNkAPnlI1cp0SH9WU2eXHhajsU3WA=
+      - RAG_EMBEDDING_ENGINE=ollama
+      - RAG_EMBEDDING_MODEL=nomic-embed-text
+      - OPENAI_API_BASE_URLS=http://n8n-proxy:3002/v1
+      - OPENAI_API_KEYS=dummy-n8n
+      - OPENAI_API_BASE_URL=http://n8n-proxy:3002/v1
+      - OPENAI_API_KEY=dummy-n8n
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -104,6 +120,7 @@ services:
   n8n-import:
     <<: *service-n8n
     container_name: n8n-import
+    profiles: ["init"]
     entrypoint: /bin/sh
     command:
       - "-c"
@@ -126,13 +143,160 @@ services:
       - n8n_storage:/home/node/.n8n
       - ./n8n/backup:/backup
       - ./shared:/data/shared
-    depends_on:
-      n8n-import:
-        condition: service_completed_successfully
+      - ./shared_rag2:/data/shared_rag2
+      - ./shared_graphrag:/data/shared_graphrag
     logging:
       driver: "json-file"
       options:
         max-size: "50m"
+        max-file: "3"
+
+  n8n-proxy:
+    build:
+      context: ./n8n-proxy
+    container_name: n8n-proxy
+    restart: unless-stopped
+    expose:
+      - 3002/tcp
+    environment:
+      - N8N_WEBHOOK_URL=http://n8n:5678/webhook/bf4dd093-bb02-472c-9454-7ab9af97bd1d
+      - N8N_FILE_WEBHOOK_URL=http://n8n:5678/webhook/file-upload
+      - N8N_GRAPH_FILE_WEBHOOK_URL=http://n8n:5678/webhook/graph-file-upload
+      - N8N_GRAPH_WEBHOOK_URL=http://n8n:5678/webhook/graphrag-chat
+      - SHARED_FOLDER=/data/shared_rag2
+      - SHARED_GRAPH_FOLDER=/data/shared_graphrag
+      - SHARED_FILE_MAX_AGE_DAYS=0
+      - SHARED_GRAPH_FILE_MAX_AGE_DAYS=0
+      - SHARED_DEDUP_ENABLED=true
+    volumes:
+      - ./shared_rag2:/data/shared_rag2
+      - ./shared_graphrag:/data/shared_graphrag
+    depends_on:
+      - n8n
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  kodus-api:
+    profiles: ["kodus"]
+    image: ghcr.io/kodustech/kodus-ai-api:${KODUS_VERSION:-latest}
+    container_name: kodus-api
+    restart: unless-stopped
+    command: node dist/apps/api/main.js
+    env_file:
+      - ./kodus.env
+    environment:
+      - API_CLOUD_MODE=false
+      - COMPONENT_TYPE=api
+    ports:
+      - "3331:3001"
+    depends_on:
+      kodus-postgres:
+        condition: service_healthy
+      kodus-mongodb:
+        condition: service_healthy
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  kodus-worker:
+    profiles: ["kodus"]
+    image: ghcr.io/kodustech/kodus-ai-worker:${KODUS_VERSION:-latest}
+    container_name: kodus-worker
+    restart: unless-stopped
+    command: node dist/apps/worker/main.js
+    env_file:
+      - ./kodus.env
+    environment:
+      - API_CLOUD_MODE=false
+      - COMPONENT_TYPE=worker
+    depends_on:
+      kodus-postgres:
+        condition: service_healthy
+      kodus-mongodb:
+        condition: service_healthy
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  kodus-webhooks:
+    profiles: ["kodus"]
+    image: ghcr.io/kodustech/kodus-ai-webhook:${KODUS_VERSION:-latest}
+    container_name: kodus-webhooks
+    restart: unless-stopped
+    command: node dist/apps/webhooks/main.js
+    env_file:
+      - ./kodus.env
+    environment:
+      - API_CLOUD_MODE=false
+      - COMPONENT_TYPE=webhook
+    ports:
+      - "3333:3332"
+    depends_on:
+      kodus-postgres:
+        condition: service_healthy
+      kodus-mongodb:
+        condition: service_healthy
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  kodus-postgres:
+    profiles: ["kodus"]
+    image: docker.io/pgvector/pgvector:pg16
+    container_name: kodus-postgres
+    restart: unless-stopped
+    env_file:
+      - ./kodus.env
+    environment:
+      POSTGRES_USER: ${API_PG_DB_USERNAME:-kodusdev}
+      POSTGRES_PASSWORD: ${API_PG_DB_PASSWORD:-123456}
+      POSTGRES_DB: ${API_PG_DB_DATABASE:-kodus_db}
+    volumes:
+      - kodus_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${API_PG_DB_USERNAME:-kodusdev} -d ${API_PG_DB_DATABASE:-kodus_db}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  kodus-mongodb:
+    profiles: ["kodus"]
+    image: docker.io/mongo:8
+    container_name: kodus-mongodb
+    restart: unless-stopped
+    env_file:
+      - ./kodus.env
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${API_MG_DB_USERNAME:-kodusdev}
+      MONGO_INITDB_ROOT_PASSWORD: ${API_MG_DB_PASSWORD:-123456}
+      MONGO_INITDB_DATABASE: ${API_MG_DB_DATABASE:-kodus_db}
+    volumes:
+      - kodus_mongodb_data:/data/db
+    healthcheck:
+      test: ["CMD-SHELL", "echo 'db.runCommand({ ping: 1 }).ok' | mongosh --quiet mongodb://$${MONGO_INITDB_ROOT_USERNAME}:$${MONGO_INITDB_ROOT_PASSWORD}@localhost:27017/admin | grep -q 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
         max-file: "3"
 
   qdrant:
@@ -153,10 +317,9 @@ services:
   neo4j:
     image: neo4j:latest
     volumes:
-        - ./neo4j/logs:/logs
-        - ./neo4j/config:/config
-        - ./neo4j/data:/data
-        - ./neo4j/plugins:/plugins
+        - neo4j_logs:/logs
+        - neo4j_data:/data
+        - neo4j_plugins:/plugins
     expose:
       - 7473/tcp
       - 7474/tcp
@@ -177,6 +340,16 @@ services:
     ports:
       - 80:80/tcp
       - 443:443/tcp
+      - 8001:8001/tcp
+      - 8002:8002/tcp
+      - 8003:8003/tcp
+      - 8004:8004/tcp
+      - 8005:8005/tcp
+      - 8006:8006/tcp
+      - 8007:8007/tcp
+      - 8008:8008/tcp
+      - 8010:8010/tcp
+      - 8011:8011/tcp
     expose:
       - 2019/tcp
       - 443/tcp
@@ -196,6 +369,8 @@ services:
       - SEARXNG_HOSTNAME=${SEARXNG_HOSTNAME:-":8006"}
       - LANGFUSE_HOSTNAME=${LANGFUSE_HOSTNAME:-":8007"}
       - NEO4J_HOSTNAME=${NEO4J_HOSTNAME:-":8008"}
+      - KODUS_HOSTNAME=${KODUS_HOSTNAME:-":8010"}
+      - KODUS_WEBHOOKS_HOSTNAME=${KODUS_WEBHOOKS_HOSTNAME:-":8011"}
       - LETSENCRYPT_EMAIL=${LETSENCRYPT_EMAIL:-internal}
     cap_drop:
       - ALL
@@ -400,6 +575,8 @@ services:
     container_name: searxng
     image: docker.io/searxng/searxng:latest
     restart: unless-stopped
+    profiles: ["searxng"]
+    user: "1000:1000"
     expose:
       - 8080/tcp
     volumes:

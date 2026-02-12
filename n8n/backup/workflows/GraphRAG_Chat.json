@@ -1,0 +1,212 @@
+{
+  "name": "GraphRAG Chat",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "graphrag-chat",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "grc-webhook",
+      "name": "Graph Chat Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -900,
+        200
+      ],
+      "webhookId": "graphrag-chat"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const text = $json.chatInput || $json.body?.chatInput || $json.body?.message || $json.message || $json.text || '';\nconst tokens = (text.match(/[А-Яа-яA-Za-z0-9_-]{3,}/g) || []).map(t => t.toLowerCase());\nconst uniq = [...new Set(tokens)].slice(0, 8);\nreturn { json: { chatInput: text, keywords: uniq, query: uniq.join(' ') } };"
+      },
+      "id": "grc-key",
+      "name": "Extract Keywords",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -700,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "operation": "executeQuery",
+        "options": {
+          "queryReplacement": "={{ [$json.query] }}"
+        },
+        "query": "SELECT\n  metadata->>'file_id' AS file_id,\n  substring(text, 1, 1200) AS snippet,\n  ts_rank_cd(to_tsvector('russian', text), plainto_tsquery('russian', $1)) AS rank\nFROM documents_pg\nWHERE to_tsvector('russian', text) @@ plainto_tsquery('russian', $1)\n   OR text ILIKE '%' || $1 || '%'\nORDER BY rank DESC\nLIMIT 5;"
+      },
+      "credentials": {
+        "postgres": {
+          "id": "lY9r0wjwWGFUCtxc",
+          "name": "Postgres account v2"
+        }
+      },
+      "id": "grc-fts",
+      "name": "FTS Search",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        -480,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "url": "http://neo4j:7474/db/neo4j/tx/commit",
+        "method": "POST",
+        "responseFormat": "json",
+        "options": {
+          "timeout": 300000
+        },
+        "authentication": "genericCredentialType",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ { statements: [ { statement: `WITH $keywords AS kws\\nUNWIND kws AS k\\nMATCH (e:Entity) WHERE toLower(e.name) CONTAINS toLower(k)\\nOPTIONAL MATCH (e)-[r]->(t)\\nRETURN e.name AS entity, type(r) AS relation, t.name AS target LIMIT 50`, parameters: { keywords: $json.keywords } } ] } }}",
+        "genericAuthType": "httpBasicAuth"
+      },
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "0sDsVP78qGUibGnW",
+          "name": "Neo4j basic v2"
+        }
+      },
+      "id": "grc-neo",
+      "name": "Graph Search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        -260,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const fts = $items('FTS Search').map(item => item.json);\nconst graphRaw = $node['Graph Search'].json || {};\nconst rows = graphRaw?.results?.[0]?.data || [];\nconst graph = rows.map(r => r.row).map(r => ({entity: r[0], relation: r[1], target: r[2]}));\nreturn { json: { chatInput: $node['Extract Keywords'].json.chatInput, fts, graph } };"
+      },
+      "id": "grc-merge",
+      "name": "Merge Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -40,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "url": "http://ollama:11434/api/chat",
+        "method": "POST",
+        "responseFormat": "json",
+        "options": {
+          "timeout": 300000
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ { model: \"qwen2.5:1.5b-instruct-q4_K_M\", stream: false, options: { num_predict: 128 }, messages: [ { role: 'system', content: 'Ты аналитик. Отвечай только на русском. Используй контекст графа и результатов полнотекстового поиска. Если данных нет — так и скажи.' }, { role: 'user', content: `Вопрос: ${$json.chatInput}\\n\\nГраф: ${JSON.stringify($json.graph).slice(0, 4000)}\\n\\nПоиск: ${JSON.stringify($json.fts).slice(0, 4000)}` } ] } }}"
+      },
+      "id": "grc-llm",
+      "name": "GraphRAG Answer",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        200,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "responseData": "={{ $json.message.content || $json.response?.message?.content || $json }}",
+        "options": {}
+      },
+      "id": "grc-respond",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        420,
+        200
+      ]
+    }
+  ],
+  "connections": {
+    "Graph Chat Webhook": {
+      "main": [
+        [
+          {
+            "node": "Extract Keywords",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Keywords": {
+      "main": [
+        [
+          {
+            "node": "FTS Search",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Graph Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FTS Search": {
+      "main": [
+        []
+      ]
+    },
+    "Graph Search": {
+      "main": [
+        [
+          {
+            "node": "Merge Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Context": {
+      "main": [
+        [
+          {
+            "node": "GraphRAG Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GraphRAG Answer": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {},
+  "versionId": "",
+  "meta": {},
+  "id": ""
+}

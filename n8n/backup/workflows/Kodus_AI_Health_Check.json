@@ -1,0 +1,82 @@
+{
+  "name": "Kodus AI Health Check",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "kodus-health",
+        "httpMethod": "GET",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "f4d7f50c-7a9b-4f5c-9b13-3c8e2d9f1f8a",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        200,
+        120
+      ],
+      "webhookId": "0f5c2d2b-1b84-4a05-a8ee-6dbd6c46974a"
+    },
+    {
+      "parameters": {
+        "url": "http://kodus-api:3001/health",
+        "method": "GET",
+        "responseFormat": "json",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "0b5d7e36-239a-4cbb-8c41-7a5b8f1a1b4b",
+      "name": "Kodus Health",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        420,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "8c82d7d9-6c9b-4c0b-9f5d-6db4976b8a11",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        120
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Kodus Health",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Kodus Health": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

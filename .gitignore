@@ -7,6 +7,7 @@
 # ----------------------------------------------------------------------------
 .env
 .env.*
+*.env
 !.env.example
 *.key
 *.pem
@@ -26,6 +27,10 @@ shared-backup/
 shared/**/*
 !shared/.gitkeep
 !shared/README.md
+shared_rag2/
+shared_rag2/**/*
+shared_graphrag/
+shared_graphrag/**/*
 
 # Neo4j
 neo4j/data/
@@ -183,6 +188,7 @@ yarn-error.log*
 # ----------------------------------------------------------------------------
 .dockerignore
 docker-compose.override.private.yml
+docker-compose.override.yml
 *.dockerignore
 docker-compose.override.local.yml
 *.pid

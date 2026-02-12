@@ -12,7 +12,9 @@ const cors = require('cors');            // Разрешаем CORS запрос
 const multer = require('multer');        // Обработка загрузки файлов
 const axios = require('axios');          // HTTP клиент для запросов к n8n
 const fs = require('fs');               // Работа с файловой системой
+const fsp = fs.promises;                // Promise-based fs for cleanup tasks
 const path = require('path');            // Работа с путями к файлам
+const crypto = require('crypto');        // Для дедупликации по хэшу
 
 // Создаем Express приложение
 const app = express();
@@ -23,6 +25,13 @@ const PORT = 3002;  // Порт, на котором будет работать
 const N8N_WEBHOOK_URL = process.env.N8N_WEBHOOK_URL || 'http://n8n:5678/webhook/bf4dd093-bb02-472c-9454-7ab9af97bd1d';
 // Папка для общих файлов - здесь n8n будет искать документы для обработки
 const SHARED_FOLDER = process.env.SHARED_FOLDER || '/data/shared';
+const SHARED_GRAPH_FOLDER = process.env.SHARED_GRAPH_FOLDER || '/data/shared_graphrag';
+const FILE_MAX_AGE_DAYS = parseInt(process.env.SHARED_FILE_MAX_AGE_DAYS || '30', 10);
+const GRAPH_FILE_MAX_AGE_DAYS = parseInt(process.env.SHARED_GRAPH_FILE_MAX_AGE_DAYS || '0', 10);
+const DEDUP_ENABLED = (process.env.SHARED_DEDUP_ENABLED || 'true').toLowerCase() === 'true';
+const N8N_FILE_WEBHOOK_URL = process.env.N8N_FILE_WEBHOOK_URL || 'http://n8n:5678/webhook/file-upload';
+const N8N_GRAPH_FILE_WEBHOOK_URL = process.env.N8N_GRAPH_FILE_WEBHOOK_URL || 'http://n8n:5678/webhook/graph-file-upload';
+const N8N_GRAPH_WEBHOOK_URL = process.env.N8N_GRAPH_WEBHOOK_URL || 'http://n8n:5678/webhook/graphrag-chat';
 
 // Настройка middleware для обработки запросов
 app.use(cors());              // Разрешаем запросы с любого источника (для Open WebUI)
@@ -54,6 +63,147 @@ const upload = multer({
   storage: storage,
   limits: { fileSize: 100 * 1024 * 1024 }  // Максимальный размер файла: 100MB
 });
+
+// ============================================================================
+// Housekeeping: remove old files and deduplicate by content hash
+// ============================================================================
+
+async function ensureGraphFolder() {
+  try {
+    await fsp.mkdir(SHARED_GRAPH_FOLDER, { recursive: true });
+  } catch {
+    // ignore
+  }
+}
+
+async function listGraphFiles() {
+  try {
+    const entries = await fsp.readdir(SHARED_GRAPH_FOLDER, { withFileTypes: true });
+    return entries.filter(e => e.isFile()).map(e => path.join(SHARED_GRAPH_FOLDER, e.name));
+  } catch (err) {
+    if (err.code === 'ENOENT') return [];
+    throw err;
+  }
+}
+
+async function cleanupGraphFolder() {
+  const files = await listGraphFiles();
+  if (files.length === 0) return;
+  const now = Date.now();
+  const maxAgeMs = Math.max(GRAPH_FILE_MAX_AGE_DAYS, 0) * 24 * 60 * 60 * 1000;
+  if (maxAgeMs <= 0) return;
+  for (const filePath of files) {
+    try {
+      const stat = await fsp.stat(filePath);
+      if (now - stat.mtimeMs > maxAgeMs) {
+        await fsp.unlink(filePath);
+      }
+    } catch {
+      // best-effort
+    }
+  }
+}
+
+// In-memory queue for files uploaded via Open WebUI (+) to be routed
+// to the correct workflow after the next chat request.
+const pendingFiles = [];
+const PENDING_FILES_TTL_MS = 10 * 60 * 1000; // 10 minutes
+
+async function copyToGraphFolder(files) {
+  if (!files || files.length === 0) return [];
+  await ensureGraphFolder();
+  const out = [];
+  for (const f of files) {
+    const src = f.path || (f.filename ? path.join(SHARED_FOLDER, f.filename) : null);
+    if (!src) continue;
+    const dest = path.join(SHARED_GRAPH_FOLDER, path.basename(src));
+    try {
+      await fsp.copyFile(src, dest);
+      out.push({ path: dest });
+    } catch {
+      // ignore copy errors per-file
+    }
+  }
+  return out;
+}
+
+async function notifyFileWebhook(url, files) {
+  if (!files || files.length === 0) return;
+  const payload = { files: files.map(f => ({ path: f.path || f })) };
+  try {
+    await axios.post(url, payload, { timeout: 300000 });
+  } catch (err) {
+    console.error('Error notifying file webhook:', err.message);
+  }
+}
+async function listSharedFiles() {
+  try {
+    const entries = await fsp.readdir(SHARED_FOLDER, { withFileTypes: true });
+    return entries
+      .filter(e => e.isFile())
+      .map(e => path.join(SHARED_FOLDER, e.name));
+  } catch (err) {
+    if (err.code === 'ENOENT') return [];
+    throw err;
+  }
+}
+
+async function fileHash(filePath) {
+  const hash = crypto.createHash('sha256');
+  const stream = fs.createReadStream(filePath);
+  return new Promise((resolve, reject) => {
+    stream.on('data', chunk => hash.update(chunk));
+    stream.on('error', reject);
+    stream.on('end', () => resolve(hash.digest('hex')));
+  });
+}
+
+async function cleanupSharedFolder() {
+  const files = await listSharedFiles();
+  if (files.length === 0) return;
+
+  const now = Date.now();
+  const maxAgeMs = Math.max(FILE_MAX_AGE_DAYS, 0) * 24 * 60 * 60 * 1000;
+
+  if (maxAgeMs > 0) {
+    for (const filePath of files) {
+      try {
+        const stat = await fsp.stat(filePath);
+        if (now - stat.mtimeMs > maxAgeMs) {
+          await fsp.unlink(filePath);
+        }
+      } catch {
+        // best-effort cleanup
+      }
+    }
+  }
+
+  if (!DEDUP_ENABLED) return;
+
+  const remaining = await listSharedFiles();
+  const hashMap = new Map();
+
+  for (const filePath of remaining) {
+    try {
+      const stat = await fsp.stat(filePath);
+      const hash = await fileHash(filePath);
+      const existing = hashMap.get(hash);
+      if (!existing) {
+        hashMap.set(hash, { filePath, mtimeMs: stat.mtimeMs });
+        continue;
+      }
+
+      if (stat.mtimeMs > existing.mtimeMs) {
+        await fsp.unlink(existing.filePath);
+        hashMap.set(hash, { filePath, mtimeMs: stat.mtimeMs });
+      } else {
+        await fsp.unlink(filePath);
+      }
+    } catch {
+      // best-effort cleanup
+    }
+  }
+}
 
 // ============================================================================
 // API ENDPOINTS
@@ -125,12 +275,98 @@ app.post('/api/upload', upload.array('files', 10), async (req, res) => {
       files: uploadedFiles,
       note: 'Files will be automatically processed by n8n workflow'
     });
+    copyToGraphFolder(req.files).then(graphFiles => notifyFileWebhook(N8N_GRAPH_FILE_WEBHOOK_URL, graphFiles)).catch(() => {});
+    notifyFileWebhook(N8N_FILE_WEBHOOK_URL, req.files).catch(() => {});
+    cleanupSharedFolder().catch(() => {});
+    cleanupGraphFolder().catch(() => {});
   } catch (error) {
     console.error('Error uploading files:', error.message);
     res.status(500).json({ 
       error: 'Failed to upload files',
       message: error.message 
     });
+  }
+});
+
+// OpenAI-compatible files upload endpoint
+// Open WebUI uses this endpoint for file attachments with OpenAI-compatible providers
+// Accepts multipart/form-data with field "file" (single) or "files" (multiple)
+app.post('/v1/files', upload.any(), async (req, res) => {
+  try {
+    if (!req.files || req.files.length === 0) {
+      return res.status(400).json({ error: 'No files uploaded' });
+    }
+
+    // Always queue uploads; they will be routed only if the next chat
+    // request uses an n8n model. Non-n8n chats clear the queue.
+    const nowMs = Date.now();
+    pendingFiles.push(
+      ...req.files.map(file => ({
+        filename: file.filename,
+        originalname: file.originalname,
+        path: file.path,
+        uploadedAt: nowMs,
+      }))
+    );
+
+    // Return OpenAI-style response; use stored filename as id
+    const now = Math.floor(Date.now() / 1000);
+    const files = req.files.map(file => ({
+      id: file.filename,
+      object: 'file',
+      bytes: file.size,
+      created_at: now,
+      filename: file.originalname || file.filename,
+      purpose: req.body?.purpose || 'assistants'
+    }));
+
+    // If a single file was uploaded, OpenAI returns a single object
+    if (files.length === 1) {
+      res.json(files[0]);
+      return;
+    }
+
+    res.json({ object: 'list', data: files });
+    return;
+  } catch (error) {
+    console.error('Error uploading files (OpenAI endpoint):', error.message);
+    return res.status(500).json({ error: 'Failed to upload files' });
+  }
+});
+
+// Optional: allow Open WebUI to fetch file metadata
+app.get('/v1/files/:id', async (req, res) => {
+  try {
+    const filePath = path.join(SHARED_FOLDER, req.params.id);
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).json({ error: 'File not found' });
+    }
+    const stat = fs.statSync(filePath);
+    return res.json({
+      id: req.params.id,
+      object: 'file',
+      bytes: stat.size,
+      created_at: Math.floor(stat.mtimeMs / 1000),
+      filename: req.params.id,
+      purpose: 'assistants'
+    });
+  } catch (error) {
+    console.error('Error reading file metadata:', error.message);
+    return res.status(500).json({ error: 'Failed to read file metadata' });
+  }
+});
+
+// Optional: allow Open WebUI to download file content
+app.get('/v1/files/:id/content', async (req, res) => {
+  try {
+    const filePath = path.join(SHARED_FOLDER, req.params.id);
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).json({ error: 'File not found' });
+    }
+    return res.sendFile(filePath);
+  } catch (error) {
+    console.error('Error sending file content:', error.message);
+    return res.status(500).json({ error: 'Failed to send file content' });
   }
 });
 
@@ -144,6 +380,8 @@ app.post('/api/chat-with-files', upload.array('files', 10), async (req, res) => 
     // Если файлы были загружены, они уже сохранены в shared папку
     if (files.length > 0) {
       console.log(`Uploaded ${files.length} file(s) to ${SHARED_FOLDER}`);
+      copyToGraphFolder(files).then(graphFiles => notifyFileWebhook(N8N_GRAPH_FILE_WEBHOOK_URL, graphFiles)).catch(() => {});
+      notifyFileWebhook(N8N_FILE_WEBHOOK_URL, files).catch(() => {});
     }
 
     // Если есть текст сообщения, отправляем его в n8n вместе с информацией о файлах
@@ -164,6 +402,8 @@ app.post('/api/chat-with-files', upload.array('files', 10), async (req, res) => 
           originalname: f.originalname
         }))
       });
+      cleanupSharedFolder().catch(() => {});
+    cleanupGraphFolder().catch(() => {});
     } else {
       // Если сообщения нет, просто подтверждаем загрузку файлов
       res.json({
@@ -174,6 +414,8 @@ app.post('/api/chat-with-files', upload.array('files', 10), async (req, res) => 
         })),
         note: 'Files will be automatically processed by n8n workflow'
       });
+      cleanupSharedFolder().catch(() => {});
+    cleanupGraphFolder().catch(() => {});
     }
   } catch (error) {
     console.error('Error:', error.message);
@@ -204,8 +446,44 @@ app.post('/v1/chat/completions', async (req, res) => {
     // Генерируем уникальный session ID для отслеживания сессии
     const sessionId = `open-webui-${Date.now()}`;
 
+    const isN8nModel = !!(model && model.toLowerCase().includes('n8n'));
+    if (!isN8nModel) {
+      pendingFiles.length = 0;
+      return res.status(400).json({
+        error: {
+          message: 'Model not supported by n8n-proxy',
+          type: 'invalid_request_error',
+          code: 'model_not_supported'
+        }
+      });
+    }
+
+    // Выбираем webhook в зависимости от выбранной модели
+    const targetWebhookUrl = model.toLowerCase().includes('graphrag')
+      ? N8N_GRAPH_WEBHOOK_URL
+      : N8N_WEBHOOK_URL;
+    console.log('[n8n-proxy] model:', model, 'target:', targetWebhookUrl);
+
+    // Route any pending file uploads to the correct workflow
+    const nowMs = Date.now();
+    const pending = pendingFiles.filter(f => nowMs - f.uploadedAt <= PENDING_FILES_TTL_MS);
+    if (pendingFiles.length) {
+      pendingFiles.length = 0;
+    }
+    if (pending.length > 0) {
+      if (model && model.toLowerCase().includes('graphrag')) {
+        copyToGraphFolder(pending)
+          .then(graphFiles => notifyFileWebhook(N8N_GRAPH_FILE_WEBHOOK_URL, graphFiles))
+          .catch(() => {});
+      } else {
+        notifyFileWebhook(N8N_FILE_WEBHOOK_URL, pending).catch(() => {});
+      }
+      cleanupSharedFolder().catch(() => {});
+      cleanupGraphFolder().catch(() => {});
+    }
+
     // Перенаправляем запрос в n8n webhook
-    const response = await axios.post(N8N_WEBHOOK_URL, {
+    const response = await axios.post(targetWebhookUrl, {
       chatInput: chatInput,
       sessionId: sessionId
     }, {
@@ -214,9 +492,28 @@ app.post('/v1/chat/completions', async (req, res) => {
 
     // Преобразуем ответ от n8n в формат OpenAI API
     // n8n может вернуть ответ в разных форматах, поэтому проверяем все варианты
-    const assistantMessage = typeof response.data === 'string' 
-      ? response.data 
-      : (response.data.output || response.data.text || response.data.message || JSON.stringify(response.data));
+    let assistantMessage;
+    if (typeof response.data === 'string') {
+      assistantMessage = response.data;
+    } else if (response.data?.message?.content) {
+      assistantMessage = response.data.message.content;
+    } else if (response.data?.body?.message?.content) {
+      assistantMessage = response.data.body.message.content;
+    } else if (response.data?.output) {
+      assistantMessage = response.data.output;
+    } else if (response.data?.text) {
+      assistantMessage = response.data.text;
+    } else if (response.data?.message) {
+      assistantMessage = response.data.message;
+    } else {
+      assistantMessage = JSON.stringify(response.data);
+    }
+    if (assistantMessage && typeof assistantMessage === 'object') {
+      assistantMessage = assistantMessage.content || JSON.stringify(assistantMessage);
+    }
+    const finalContent = typeof assistantMessage === 'string'
+      ? assistantMessage
+      : (assistantMessage?.content ?? JSON.stringify(assistantMessage));
 
     // Формируем ответ в формате OpenAI Chat Completions API
     res.json({
@@ -228,7 +525,7 @@ app.post('/v1/chat/completions', async (req, res) => {
         index: 0,
         message: {
           role: 'assistant',
-          content: assistantMessage           // Текст ответа от n8n
+          content: finalContent               // Текст ответа от n8n
         },
         finish_reason: 'stop'                // Причина завершения (всегда 'stop' для n8n)
       }],
@@ -265,6 +562,14 @@ app.get('/v1/models', (req, res) => {
       permission: [],                          // Права доступа (пусто = доступно всем)
       root: 'n8n-rag-agent',                   // Корневое имя модели
       parent: null                             // Родительская модель (нет)
+    },{
+      id: 'n8n-graphrag-agent',
+      object: 'model',
+      created: Math.floor(Date.now() / 1000),
+      owned_by: 'n8n',
+      permission: [],
+      root: 'n8n-graphrag-agent',
+      parent: null
     }]
   });
 });

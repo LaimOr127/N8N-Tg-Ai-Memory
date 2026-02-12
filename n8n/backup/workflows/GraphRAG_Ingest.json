@@ -1,0 +1,174 @@
+{
+  "name": "GraphRAG Ingest",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "graph-file-upload",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "gfi-webhook",
+      "name": "Graph File Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -900,
+        300
+      ],
+      "webhookId": "graph-file-upload"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const input = items[0]?.json || {};\nlet body = input.body ?? input;\nif (typeof body === 'string') {\n  try { body = JSON.parse(body); } catch {}\n}\nconst rawFiles =\n  input.files ??\n  body?.files ??\n  body?.file ??\n  body?.data?.files ??\n  body?.data?.file ??\n  input.data?.files ??\n  input.data?.file ??\n  [];\nconst files = Array.isArray(rawFiles) ? rawFiles : [rawFiles];\nreturn files.map(f => {\n  if (!f) return { json: { path: '' } };\n  if (typeof f === 'string') {\n    return { json: { path: f.startsWith('/') ? f : `/data/shared_graphrag/${f}` } };\n  }\n  const p = f.path || (f.filename ? `/data/shared_graphrag/${f.filename}` : (f.originalname ? `/data/shared_graphrag/${f.originalname}` : ''));\n  return { json: { path: p } };\n});"
+      },
+      "id": "gfi-prepare",
+      "name": "Prepare Graph Files",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -700,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const fs = require('fs');\nconst path = $json.path;\nif (!path) return [{json: {error: 'no_path'}}];\nconst content = fs.readFileSync(path, 'utf8');\nreturn [{json: {file_id: path, content}}];"
+      },
+      "id": "gfi-read",
+      "name": "Read File Content",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -500,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "http://ollama:11434/api/chat",
+        "method": "POST",
+        "responseFormat": "json",
+        "jsonParameters": true,
+        "options": {
+          "timeout": 300000
+        },
+        "bodyParametersJson": "={\n  \"model\": \"qwen2.5:1.5b-instruct-q4_K_M\",\n  \"messages\": [\n    {\"role\": \"system\", \"content\": \"Извлеки из текста сущности и отношения. Верни СТРОГО JSON вида: {\\\"entities\\\":[{\\\"name\\\":\\\"...\\\",\\\"type\\\":\\\"...\\\"}],\\\"relations\\\":[{\\\"source\\\":\\\"...\\\",\\\"relation\\\":\\\"...\\\",\\\"target\\\":\\\"...\\\"}]}. Не добавляй никаких пояснений. Максимум 50 сущностей и 50 отношений.\"},\n    {\"role\": \"user\", \"content\": {{$json.content}} }\n  ]\n}"
+      },
+      "id": "gfi-llm",
+      "name": "Extract Graph",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        -280,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "let raw = $json?.message?.content || $json?.response?.message?.content || $json?.content || $json?.data || $json;\nif (typeof raw !== 'string') {\n  try { raw = JSON.stringify(raw); } catch { raw = '' }\n}\nlet parsed;\ntry { parsed = JSON.parse(raw); } catch { parsed = {entities: [], relations: []}; }\nreturn [{json: {file_id: $node['Read File Content'].json.file_id, graph: parsed}}];"
+      },
+      "id": "gfi-parse",
+      "name": "Parse Graph JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -60,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "http://neo4j:7474/db/neo4j/tx/commit",
+        "method": "POST",
+        "responseFormat": "json",
+        "jsonParameters": true,
+        "options": {
+          "timeout": 300000
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpBasicAuth",
+        "bodyParametersJson": "={\n  \"statements\": [\n    {\n      \"statement\": \"MERGE (d:Document {file_id: $file_id})\\nWITH d, $entities AS ents\\nUNWIND ents AS e\\nMERGE (n:Entity {name: e.name})\\nSET n.type = COALESCE(e.type, n.type)\\nMERGE (n)-[:MENTIONS]->(d)\",\n      \"parameters\": {\n        \"file_id\": {{$json.file_id}},\n        \"entities\": {{$json.graph.entities}}\n      }\n    },\n    {\n      \"statement\": \"WITH $relations AS rels\\nUNWIND rels AS r\\nMERGE (a:Entity {name: r.source})\\nMERGE (b:Entity {name: r.target})\\nWITH a,b,r\\nMERGE (a)-[rel:RELATED {relation: r.relation}]->(b)\\nRETURN count(rel) AS relations_created\",\n      \"parameters\": {\n        \"relations\": {{$json.graph.relations}}\n      }\n    }\n  ]\n}"
+      },
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "0sDsVP78qGUibGnW",
+          "name": "Neo4j basic v2"
+        }
+      },
+      "id": "gfi-neo",
+      "name": "Upsert Graph",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        200,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Graph File Webhook": {
+      "main": [
+        [
+          {
+            "node": "Prepare Graph Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Graph Files": {
+      "main": [
+        [
+          {
+            "node": "Read File Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read File Content": {
+      "main": [
+        [
+          {
+            "node": "Extract Graph",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Graph": {
+      "main": [
+        [
+          {
+            "node": "Parse Graph JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Graph JSON": {
+      "main": [
+        [
+          {
+            "node": "Upsert Graph",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {},
+  "versionId": "",
+  "meta": {},
+  "id": ""
+}

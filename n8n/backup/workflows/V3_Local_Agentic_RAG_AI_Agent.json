@@ -89,8 +89,8 @@
       "notesInFlow": false,
       "credentials": {
         "postgres": {
-          "id": "UaTmh0frrACTMPxG",
-          "name": "Postgres account"
+          "id": "lY9r0wjwWGFUCtxc",
+          "name": "Postgres account v2"
         }
       }
     },
@@ -420,7 +420,7 @@
             {
               "id": "bb07c71e-5b60-4795-864c-cc3845b6bc46",
               "name": "data",
-              "value": "={{ $json.concatenated_data }}",
+              "value": "={{ ($json.concatenated_data || '').slice(0, 20000) }}",
               "type": "string"
             }
           ]
@@ -438,7 +438,9 @@
     },
     {
       "parameters": {
-        "options": {}
+        "options": {
+          "delimiter": ";"
+        }
       },
       "type": "n8n-nodes-base.extractFromFile",
       "typeVersion": 1,
@@ -481,8 +483,8 @@
       "name": "Create Document Metadata Table",
       "credentials": {
         "postgres": {
-          "id": "UaTmh0frrACTMPxG",
-          "name": "Postgres account"
+          "id": "lY9r0wjwWGFUCtxc",
+          "name": "Postgres account v2"
         }
       }
     },
@@ -502,8 +504,8 @@
       "name": "Create Document Rows Table (for Tabular Data)",
       "credentials": {
         "postgres": {
-          "id": "UaTmh0frrACTMPxG",
-          "name": "Postgres account"
+          "id": "lY9r0wjwWGFUCtxc",
+          "name": "Postgres account v2"
         }
       }
     },
@@ -536,8 +538,8 @@
       "name": "List Documents",
       "credentials": {
         "postgres": {
-          "id": "UaTmh0frrACTMPxG",
-          "name": "Postgres account"
+          "id": "lY9r0wjwWGFUCtxc",
+          "name": "Postgres account v2"
         }
       }
     },
@@ -548,7 +550,7 @@
         "operation": "executeQuery",
         "query": "SELECT \n    string_agg(text, ' ') as document_text\nFROM documents_pg\n  WHERE metadata->>'file_id' = $1\nGROUP BY metadata->>'file_id';",
         "options": {
-          "queryReplacement": "={{ $fromAI('file_id') }}"
+          "queryReplacement": "={{ [$fromAI('file_id')] }}"
         }
       },
       "type": "n8n-nodes-base.postgresTool",
@@ -561,8 +563,8 @@
       "name": "Get File Contents",
       "credentials": {
         "postgres": {
-          "id": "UaTmh0frrACTMPxG",
-          "name": "Postgres account"
+          "id": "lY9r0wjwWGFUCtxc",
+          "name": "Postgres account v2"
         }
       }
     },
@@ -584,8 +586,8 @@
       "name": "Query Document Rows",
       "credentials": {
         "postgres": {
-          "id": "UaTmh0frrACTMPxG",
-          "name": "Postgres account"
+          "id": "lY9r0wjwWGFUCtxc",
+          "name": "Postgres account v2"
         }
       }
     },
@@ -621,7 +623,7 @@
         "columns": {
           "mappingMode": "defineBelow",
           "value": {
-            "id": "={{ $('Set File ID').item.json.file_id }}",
+            "id": "={{ $('Set File ID').first().json.file_id }}",
             "title": "={{ $('Set File ID').item.json.file_title }}"
           },
           "matchingColumns": [
@@ -693,8 +695,8 @@
       "executeOnce": true,
       "credentials": {
         "postgres": {
-          "id": "UaTmh0frrACTMPxG",
-          "name": "Postgres account"
+          "id": "lY9r0wjwWGFUCtxc",
+          "name": "Postgres account v2"
         }
       }
     },
@@ -714,7 +716,7 @@
         "columns": {
           "mappingMode": "defineBelow",
           "value": {
-            "dataset_id": "={{ $('Set File ID').item.json.file_id }}",
+            "dataset_id": "={{ $('Set File ID').first().json.file_id }}",
             "row_data": "={{ $json.toJsonString().replaceAll(/'/g, \"''\") }}"
           },
           "matchingColumns": [
@@ -767,8 +769,8 @@
       "name": "Insert Table Rows",
       "credentials": {
         "postgres": {
-          "id": "UaTmh0frrACTMPxG",
-          "name": "Postgres account"
+          "id": "lY9r0wjwWGFUCtxc",
+          "name": "Postgres account v2"
         }
       }
     },
@@ -789,7 +791,7 @@
         "columns": {
           "mappingMode": "defineBelow",
           "value": {
-            "id": "={{ $('Set File ID').item.json.file_id }}",
+            "id": "={{ $('Set File ID').first().json.file_id }}",
             "schema": "={{ $json.schema }}"
           },
           "matchingColumns": [
@@ -861,8 +863,8 @@
       "name": "Update Schema for Document Metadata",
       "credentials": {
         "postgres": {
-          "id": "UaTmh0frrACTMPxG",
-          "name": "Postgres account"
+          "id": "lY9r0wjwWGFUCtxc",
+          "name": "Postgres account v2"
         }
       }
     },
@@ -884,29 +886,7 @@
     },
     {
       "parameters": {
-        "triggerOn": "folder",
-        "path": "/data/shared",
-        "events": [
-          "add",
-          "change"
-        ],
-        "options": {
-          "followSymlinks": true,
-          "usePolling": true
-        }
-      },
-      "type": "n8n-nodes-base.localFileTrigger",
-      "typeVersion": 1,
-      "position": [
-        -1700,
-        660
-      ],
-      "id": "c0039541-9e7b-487b-bf8a-4917fcc5b9dd",
-      "name": "Local File Trigger"
-    },
-    {
-      "parameters": {
-        "fileSelector": "={{ $('Set File ID').item.json.file_id }}",
+        "fileSelector": "={{ $('Set File ID').first().json.file_id }}",
         "options": {
           "dataPropertyName": "=data"
         }
@@ -934,8 +914,8 @@
       "name": "Embeddings Ollama",
       "credentials": {
         "ollamaApi": {
-          "id": "GwjiKiEsG5HnTaAf",
-          "name": "Ollama account"
+          "id": "oIYDQvG59b4NjNvI",
+          "name": "Ollama account v2"
         }
       }
     },
@@ -953,8 +933,8 @@
       "name": "Embeddings Ollama1",
       "credentials": {
         "ollamaApi": {
-          "id": "GwjiKiEsG5HnTaAf",
-          "name": "Ollama account"
+          "id": "oIYDQvG59b4NjNvI",
+          "name": "Ollama account v2"
         }
       }
     },
@@ -976,9 +956,9 @@
       "parameters": {
         "model": {
           "__rl": true,
-          "value": "qwen2.5:3b",
+          "value": "qwen2.5:1.5b-instruct-q4_K_M",
           "mode": "list",
-          "cachedResultName": "qwen2.5:3b"
+          "cachedResultName": "qwen2.5:1.5b-instruct-q4_K_M"
         },
         "options": {
           "maxTokens": 512,
@@ -997,8 +977,8 @@
       "name": "Ollama (Change Base URL)",
       "credentials": {
         "openAiApi": {
-          "id": "yjDbkWOXNXC959ei",
-          "name": "OpenAi account"
+          "id": "6xQYepfWQNrz6SsB",
+          "name": "OpenAi account v2"
         }
       }
     },
@@ -1023,7 +1003,7 @@
         "operation": "executeQuery",
         "query": "DO $$\nBEGIN\n    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'documents_pg') THEN\n        EXECUTE 'DELETE FROM documents_pg WHERE metadata->>''file_id'' LIKE ''%' || $1 || '%''';\n    END IF;\nEND\n$$;",
         "options": {
-          "queryReplacement": "={{ $json.file_id }}"
+          "queryReplacement": "={{ [$json.file_id] }}"
         }
       },
       "type": "n8n-nodes-base.postgres",
@@ -1036,8 +1016,8 @@
       "name": "Delete Old Doc Records",
       "credentials": {
         "postgres": {
-          "id": "UaTmh0frrACTMPxG",
-          "name": "Postgres account"
+          "id": "lY9r0wjwWGFUCtxc",
+          "name": "Postgres account v2"
         }
       }
     },
@@ -1046,7 +1026,7 @@
         "operation": "executeQuery",
         "query": "DELETE FROM document_rows\nWHERE dataset_id LIKE '%' || $1 || '%';",
         "options": {
-          "queryReplacement": "={{ $('Set File ID').item.json.file_id }}"
+          "queryReplacement": "={{ $('Set File ID').first().json.file_id }}"
         }
       },
       "type": "n8n-nodes-base.postgres",
@@ -1059,8 +1039,8 @@
       "name": "Delete Old Data Records",
       "credentials": {
         "postgres": {
-          "id": "UaTmh0frrACTMPxG",
-          "name": "Postgres account"
+          "id": "lY9r0wjwWGFUCtxc",
+          "name": "Postgres account v2"
         }
       }
     },
@@ -1080,8 +1060,8 @@
       "name": "Postgres PGVector Store",
       "credentials": {
         "postgres": {
-          "id": "UaTmh0frrACTMPxG",
-          "name": "Postgres account"
+          "id": "lY9r0wjwWGFUCtxc",
+          "name": "Postgres account v2"
         }
       }
     },
@@ -1103,10 +1083,66 @@
       "name": "Postgres PGVector Store1",
       "credentials": {
         "postgres": {
-          "id": "UaTmh0frrACTMPxG",
-          "name": "Postgres account"
+          "id": "lY9r0wjwWGFUCtxc",
+          "name": "Postgres account v2"
         }
       }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "file-upload",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "f3b01c1f-7a71-4c77-8b3a-1b2f0b8c8e33",
+      "name": "Files Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -1700,
+        520
+      ],
+      "webhookId": "file-upload"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const input = items[0]?.json || {};\nlet body = input.body ?? input;\nif (typeof body === 'string') {\n  try { body = JSON.parse(body); } catch {}\n}\nconst rawFiles =\n  input.files ??\n  body?.files ??\n  body?.file ??\n  body?.path ??\n  input.path ??\n  input.file ??\n  body?.data?.files ??\n  body?.data?.file ??\n  input.data?.files ??\n  input.data?.file ??\n  [];\nconst files = Array.isArray(rawFiles) ? rawFiles : [rawFiles];\nreturn files.map(f => {\n  if (!f) return { json: { path: '' } };\n  if (typeof f === 'string') {\n    return { json: { path: f.startsWith('/') ? f : `/data/shared_rag2/${f}` } };\n  }\n  const p = f.path || (f.filename ? `/data/shared_rag2/${f.filename}` : (f.originalname ? `/data/shared_rag2/${f.originalname}` : ''));\n  return { json: { path: p } };\n});"
+      },
+      "id": "a8aa0a54-91f2-47b0-8c40-9aa3e6a1a4d2",
+      "name": "Prepare File Items",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1500,
+        520
+      ]
+    },
+    {
+      "credentials": {
+        "postgres": {
+          "id": "lY9r0wjwWGFUCtxc",
+          "name": "Postgres account v2"
+        }
+      },
+      "id": "2f0d1f6b-6a6c-4b7b-9a33-2d0c9e3d3b21",
+      "name": "Keyword Search Docs",
+      "parameters": {
+        "descriptionType": "manual",
+        "operation": "executeQuery",
+        "options": {
+          "queryReplacement": "={{ $fromAI('query') }}"
+        },
+        "query": "SELECT\n  metadata->>'file_id' AS file_id,\n  substring(text, 1, 1200) AS snippet,\n  ts_rank_cd(to_tsvector('russian', text), plainto_tsquery('russian', $1)) AS rank\nFROM documents_pg\nWHERE to_tsvector('russian', text) @@ plainto_tsquery('russian', $1)\n   OR text ILIKE '%' || $1 || '%'\nORDER BY rank DESC\nLIMIT 5;",
+        "toolDescription": "Keyword/full-text search over the document store (Russian). Use this when vector search misses exact terms, part numbers, or specific phrases. Input: query. Returns top matching document snippets with file_id."
+      },
+      "position": [
+        -320,
+        480
+      ],
+      "type": "n8n-nodes-base.postgresTool",
+      "typeVersion": 2.5
     }
   ],
   "pinData": {},
@@ -1373,17 +1409,6 @@
         ]
       ]
     },
-    "Local File Trigger": {
-      "main": [
-        [
-          {
-            "node": "Loop Over Items",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
     "Read/Write Files from Disk": {
       "main": [
         [
@@ -1473,6 +1498,39 @@
       ]
     },
     "Postgres PGVector Store1": {
+      "ai_tool": [
+        [
+          {
+            "node": "RAG AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Files Webhook": {
+      "main": [
+        [
+          {
+            "node": "Prepare File Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare File Items": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keyword Search Docs": {
       "ai_tool": [
         [
           {
